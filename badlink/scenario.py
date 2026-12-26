@@ -7,8 +7,8 @@ import traceback
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import clock, plan, rules
-from .drone import M, Observer, Simulator, Station, link_check_script
+from . import clock, mini_gcs, plan, rules
+from .drone import M, PREARM_OK, Observer, Simulator, Station, link_check_script
 from .link import BadLink, Timeline
 from .recorder import Recorder
 
@@ -47,6 +47,9 @@ class Watcher:
 
     def started(self, **parts):
         """The drone answers. parts: link, station, observer."""
+
+    def operator_ready(self, url):
+        """A person flies this one: here is their control station."""
 
     def spoiled(self, start):
         """The link's timeline began at this time."""
@@ -105,10 +108,18 @@ def _fly(result, folder, instance, parts, watcher, speed):
     script = link_check_script(d["window"], d["min_heard"]) if d["link_check"] else None
     sim = Simulator(folder, instance, result.params, script)
     parts.append(sim)
-    link = BadLink(sim.station_port, folder / "messages.jsonl", test.seed)
-    parts.append(link)
-    station = Station(link.port)
-    parts.append(station)
+    person = test.operator == "mini_gcs"        # a person gives the orders, not this program
+    if person:
+        gcs = mini_gcs.MiniGcs(folder)
+        parts.append(gcs)
+        station = mini_gcs.Listener()
+        link = BadLink(sim.station_port, folder / "messages.jsonl", test.seed, mini_gcs.VEHICLE, station.delivered)
+        parts.append(link)
+    else:
+        link = BadLink(sim.station_port, folder / "messages.jsonl", test.seed)
+        parts.append(link)
+        station = Station(link.port)
+        parts.append(station)
     observer = Observer(sim.observer_port)
     parts.append(observer)
 
@@ -118,54 +129,31 @@ def _fly(result, folder, instance, parts, watcher, speed):
         sim.check_alive()
         if link.error:
             raise RuntimeError(f"link failed: {link.error}")
-        for client in (station, observer):
+        if person:
+            gcs.check_alive()
+        for client in (observer,) if person else (station, observer):
             if not client.threads[0].is_alive():
                 raise RuntimeError("a connection to the drone failed")
 
     # --- clean link: prepare ---
-    station.must(station.wait({"HEARTBEAT"}, 0, 30), "no heartbeat from the drone")
+    asker = observer if person else station
+    asker.must(asker.wait({"HEARTBEAT"}, 0, 30), "no heartbeat from the drone")
     observer.start_streams()
     if any(o.what == "goto" for o in test.orders):
         observer.stream(M.MAVLINK_MSG_ID_POSITION_TARGET_GLOBAL_INT, 2)
     watcher.started(link=link, station=station, observer=observer)
     for name, value in result.params.items():
-        actual = station.read_param(name)
+        actual = asker.read_param(name)
         if abs(actual - value) > 1e-4 * max(1, abs(value)):
             raise RuntimeError(f"setup failed: {name} is {actual}, expected {value}")
     if script:
-        station.must(observer.wait({"STATUSTEXT"}, 0, 30, lambda m: m.text == "Link check: running"),
+        observer.must(observer.wait({"STATUSTEXT"}, 0, 30, lambda m: m.text == "Link check: running"),
                      "the onboard link check did not start")
     healthy()
-    watcher.phase("Sending the route to the drone")
-    station.upload_mission(MISSION, ALTITUDE_M)
-    watcher.phase("Waiting until the drone knows its position")
-    if test.start == "ground":
-        station.get_ready_on_the_ground(healthy)
-        ready = ("AUTO", False)
-        watcher.phase("The drone is ready and waits on the ground")
+    if person:
+        _wait_for_person(test, observer, watcher, healthy)
     else:
-        station.set_auto_and_arm(healthy)
-        ready = ("AUTO", True)
-        watcher.phase("Taking off and starting the route. The link is still perfect")
-        end = clock.now() + 90
-        while (observer.distance() or 0) < SPOIL_AT_M:
-            healthy()
-            if clock.now() > end:
-                raise RuntimeError(f"setup failed: the drone did not get {SPOIL_AT_M} m away")
-            clock.sleep(0.1)
-
-    if speed != 1:
-        observer.set_speed(speed)
-        clock.set_speed(speed)
-
-    # Always begin half a second after a heartbeat, so runs are comparable.
-    beat = station.last_beat
-    while station.last_beat == beat:
-        healthy()
-        clock.sleep(0.005)
-    clock.sleep(station.last_beat + 0.5 - clock.now())
-    if observer.mode() != ready:
-        raise RuntimeError(f"setup failed: the drone was not ready, it was in {observer.mode()}")
+        _prepare(test, station, observer, watcher, healthy, speed)
     start = link.set_timeline(test.timeline)
     recorder = Recorder(link, station, observer, folder, sim.process.pid, start, test.orders)
     parts.append(recorder)
@@ -200,3 +188,57 @@ def _fly(result, folder, instance, parts, watcher, speed):
     result.facts = recorder.facts(stop)
     result.checks = rules.judge(test, result.facts)
     result.timeline = recorder.timeline()
+
+
+def _wait_for_person(test, observer, watcher, healthy):
+    """The test begins when the drone is ready on the ground, or flies the person's route."""
+    observer.stream(M.MAVLINK_MSG_ID_SYS_STATUS, 2)
+    watcher.phase("Waiting until the drone knows its position")
+    while True:
+        healthy()
+        t = clock.now()
+        status = observer.wait({"SYS_STATUS"}, t, 3)
+        if status and status[1].onboard_control_sensors_health & PREARM_OK and observer.distance() is not None:
+            break
+        clock.sleep(0.5)
+    watcher.operator_ready(mini_gcs.URL)
+    if test.start == "ground":
+        return
+    watcher.phase("Your turn: open Mini GCS, draw a route and upload it")
+    while observer.mode() != ("AUTO", True):
+        healthy()
+        clock.sleep(0.1)
+
+
+def _prepare(test, station, observer, watcher, healthy, speed):
+    """Our own station uploads the route and starts the drone."""
+    watcher.phase("Sending the route to the drone")
+    station.upload_mission(MISSION, ALTITUDE_M)
+    watcher.phase("Waiting until the drone knows its position")
+    if test.start == "ground":
+        station.get_ready_on_the_ground(healthy)
+        ready = ("AUTO", False)
+        watcher.phase("The drone is ready and waits on the ground")
+    else:
+        station.set_auto_and_arm(healthy)
+        ready = ("AUTO", True)
+        watcher.phase("Taking off and starting the route. The link is still perfect")
+        end = clock.now() + 90
+        while (observer.distance() or 0) < SPOIL_AT_M:
+            healthy()
+            if clock.now() > end:
+                raise RuntimeError(f"setup failed: the drone did not get {SPOIL_AT_M} m away")
+            clock.sleep(0.1)
+
+    if speed != 1:
+        observer.set_speed(speed)
+        clock.set_speed(speed)
+
+    # Always begin half a second after a heartbeat, so runs are comparable.
+    beat = station.last_beat
+    while station.last_beat == beat:
+        healthy()
+        clock.sleep(0.005)
+    clock.sleep(station.last_beat + 0.5 - clock.now())
+    if observer.mode() != ready:
+        raise RuntimeError(f"setup failed: the drone was not ready, it was in {observer.mode()}")

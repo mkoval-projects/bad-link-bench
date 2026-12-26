@@ -53,6 +53,7 @@ table{border-collapse:collapse;width:100%;font-size:14px;margin-top:10px}th,td{t
 <div class="panel" id="result" hidden><h2>Result</h2><p id="why"></p><table id="checks"></table>
 <p id="reportlink" style="margin-top:10px"><a id="report" href="/report" target="_blank">Open the full report of this flight</a></p></div>
 
+<div class="panel" id="gcs" hidden><h2>You are the operator</h2><p><a id="gcslink" target="_blank"><b>Open Mini GCS</b></a>: press “Draw route on map”, click points and upload the route. The drone takes off by itself. Mini GCS sees the drone only through the bad link; this page always shows the truth.</p></div>
 <form id="hand" class="panel" hidden><h2>Change the link now</h2><div id="handway"></div>
 <button class="small">Use this link from now on</button> <span class="small" id="handnote">After this the flight has no pass or fail, because it no longer follows the plan.</span></form>
 <div class="panel"><h2>Messages right now</h2><div class="scroll">
@@ -105,6 +106,8 @@ function endBand(t){const l=f.link;if(l&&t>l.t){const long=t-l.t;f.bands.push({t
 function take(e){const k=e.kind;
   if(k=='run'){f.test=e.test;f.rule=e.rule;if(!tape)$('setup').hidden=true}
   else if(k=='phase'){f.phase=e.text;note(e.t,e.text)}
+  else if(k=='operator')f.url=e.url;
+  else if(k=='route'){f.route=e.points;view=null;drawn=-1e9;note(e.t,`The drone has your whole route: ${e.points.length} point${e.points.length==1?'':'s'}`)}
   else if(k=='spoiled'){f.spoiled=e.t;note(e.t,'The test begins: '+f.test.title)}
   else if(k=='step'){f.step=e.number;if(f.test.steps.length>1)note(e.t,'Link step '+(e.number+1))}
   else if(k=='manual'){f.hand=true;note(e.t,'You changed the link: '+wayText(e.step.to_drone))}
@@ -179,23 +182,24 @@ function orderForm(o,i){const again=()=>{draw();changed()};
     h('button',{type:'button',className:'small',onclick:()=>{T.orders.splice(i,1);again()}},'Remove')))}
 const clear=()=>{const t=copy(T);t.steps.forEach(s=>{if(s.linked)s.to_operator=copy(s.to_drone);delete s.linked});return t};
 function choose(test){T=copy(test);draw();preview()}
-function setupForm(){const R=T.rule,D=T.drone,again=()=>{draw();changed()},form=$('setup'),all=SETUP.tests;
+function setupForm(){const R=T.rule,D=T.drone,again=()=>{draw();changed()},form=$('setup'),all=SETUP.tests,person=T.operator=='mini_gcs';
   const pick=choice([['','Choose a test…'],...all.map((t,i)=>[i,(t.own?'Mine: ':'')+t.test.title])],'',v=>{if(v!=='')choose(all[v].test)});
   form.replaceChildren(row(h('h2',{style:'margin:0'},'Set up a test'),pick,h('button',{type:'button',className:'small',onclick:surprise},'Surprise me')),
     row(label('Name',h('input',{className:'wide',value:T.title,maxLength:80,oninput:e=>T.title=e.target.value})),label('The drone begins',choice([['air','in the air, on its route'],['ground','waiting on the ground']],T.start,v=>{T.start=v;changed()})),
+      SETUP.mini_gcs||person?label('The operator is',choice([['bench','this program'],['mini_gcs','you, with Mini GCS']],T.operator||'bench',v=>{T.operator=v;if(v=='mini_gcs'){T.orders=[];R.order_s=R.order_up_s=R.confirm_s=null}again()})):null,
       label('Total time',time(T,'total','as long as the steps'))),
     h('fieldset',{},h('legend',{},'Radio link'),h('p',{className:'small'},'Steps follow one another. If the total time is longer, they start again from step 1. The longest test is 7 days.'),...T.steps.map(stepForm),
       h('button',{type:'button',className:'small',onclick:()=>{T.steps.push({seconds:60,to_drone:{...PERFECT},to_operator:{...PERFECT},linked:true});T.total=null;again()}},'Add a step'),
       h('div',{id:'preview',style:'margin-top:12px'})),
-    h('fieldset',{},h('legend',{},"Operator's orders"),...T.orders.map(orderForm),
+    person?h('p',{className:'small'},'You give the orders: when the flight starts, a link to Mini GCS appears here. Draw a route there and upload it.'+(T.start=='air'?' The test begins when the drone starts flying your route.':' The test begins at once, so your route has to get through the bad link.')):h('fieldset',{},h('legend',{},"Operator's orders"),...T.orders.map(orderForm),
       h('button',{type:'button',className:'small',onclick:()=>{T.orders.push({at:10,what:'goto',repeat:true,every:null,north:null,east:null});again()}},'Add an order')),
     h('fieldset',{},h('legend',{},'Drone'),row(label('',tick(D,'timer'),' go home after a silence of'),time(D,'timeout')),
       row(label('',tick(D,'link_check'),' smarter check: go home if fewer than'),number(D,'min_heard',{min:1}),'heartbeats arrive in',number(D,'window',{min:5}),'seconds'),
       h('p',{className:'small'},'Switch both off for a drone that should finish its job alone.')),
     h('fieldset',{},h('legend',{},'Pass rule'),row(label('Going home by itself',choice([['','is not judged'],['within','must happen within'],['never','must never happen']],R.home||'',v=>{R.home=v||null;R.home_s=v=='within'?R.home_s||30:null;again()})),
         ...(R.home=='within'?[time(R,'home_s'),...(T.steps.length>1?[label('after the start of step',number(R,'from_step',{min:1}))]:[])]:[])),
-      row(label('Every order must work within',time(R,'order_s','not judged')),label('or within this much working link',time(R,'order_up_s','not judged'))),
-      row(label('and be confirmed within',time(R,'confirm_s','not judged')),label('Must land within, metres from home',number(R,'land_m',{empty:'not judged'}))),
+      person?null:row(label('Every order must work within',time(R,'order_s','not judged')),label('or within this much working link',time(R,'order_up_s','not judged'))),
+      row(person?null:label('and be confirmed within',time(R,'confirm_s','not judged')),label('Must land within, metres from home',number(R,'land_m',{empty:'not judged'}))),
       h('p',{className:'small'},'"Working link" counts only the time the drone could hear the operator, so it stays fair when the link is random.')),
     h('fieldset',{},h('legend',{},'Randomness'),row(label('',h('input',{type:'checkbox',checked:T.seed=='new',onchange:e=>{T.seed=e.target.checked?'new':1;again()}}),' different every time'),
       T.seed=='new'?null:label('Seed (the same number repeats the same link)',number(T,'seed')),label('',tick(T,'stop_when_landed'),' end the test when the drone has landed'))),
@@ -219,18 +223,19 @@ if(!tape){draw=setupForm;$('setup').hidden=false;$('setup').onsubmit=async e=>{e
 
 /* --- map --- */
 let path,ghost,plane,gap,mark,view=null;
+const route=()=>f.route||(f.test?.operator=='mini_gcs'?[]:SETUP.route);
 function buildMap(b){view=b;const m=$('map'),w=b[1]-b[0],k=w/940,size=`font-size:${14*k}px`;m.replaceChildren();m.setAttribute('viewBox',[b[0],-b[3],w,b[3]-b[2]].join(' '));
   const step=[200,500,1000,2000].find(v=>w/v<=6)||5000;
   for(let e=Math.ceil(b[0]/step)*step;e<=b[1];e+=step)m.append(el('line',{class:'grid',x1:e,x2:e,y1:-b[3],y2:-b[2],'stroke-width':k}),el('text',{x:e+4*k,y:-b[2]-6*k,style:`${size};fill:var(--ink2)`},e+' m'));
   for(let n=Math.ceil(b[2]/step)*step;n<=b[3];n+=step)m.append(el('line',{class:'grid',x1:b[0],x2:b[1],y1:-n,y2:-n,'stroke-width':k}));
-  m.append(el('polyline',{points:[[0,0],...SETUP.route].map(([n,e])=>e+','+-n).join(' '),fill:'none',stroke:css.ink2,'stroke-width':2*k,'stroke-dasharray':`${7*k} ${7*k}`}));
+  m.append(el('polyline',{points:[[0,0],...route()].map(([n,e])=>e+','+-n).join(' '),fill:'none',stroke:css.ink2,'stroke-width':2*k,'stroke-dasharray':`${7*k} ${7*k}`}));
   path=el('polyline',{fill:'none',stroke:css.drone,'stroke-width':4*k,'stroke-linejoin':'round'});
   gap=el('line',{stroke:css.screen,'stroke-width':2*k,'stroke-dasharray':`${3*k} ${4*k}`,visibility:'hidden'});
   ghost=el('circle',{r:11*k,fill:'var(--bg)',stroke:css.screen,'stroke-width':4*k,visibility:'hidden'});
   plane=el('circle',{r:9*k,fill:css.drone,stroke:'var(--bg)','stroke-width':2*k,visibility:'hidden'});
   mark=el('path',{d:`M${-10*k} 0H${10*k}M0 ${-10*k}V${10*k}`,stroke:css.ink,'stroke-width':3*k,visibility:'hidden'});
   m.append(path,mark,gap,ghost,plane,el('path',{d:'M-9 9V-3L0 -12L9 -3V9Z',fill:css.ink,transform:`scale(${k})`}),el('text',{x:-16*k,y:5*k,'text-anchor':'end',style:size},'Home'))}
-function drawMap(){const pts=[[0,0],...SETUP.route,...(f.target?[f.target]:[]),...f.drone.map(p=>[p.n,p.e])],v=view||[Infinity,-Infinity,Infinity,-Infinity];
+function drawMap(){const pts=[[0,0],...(route().length?route():[[150,150],[-150,-150]]),...(f.target?[f.target]:[]),...f.drone.map(p=>[p.n,p.e])],v=view||[Infinity,-Infinity,Infinity,-Infinity];
   const grow=[Math.min(...pts.map(p=>p[1])),Math.max(...pts.map(p=>p[1])),Math.min(...pts.map(p=>p[0])),Math.max(...pts.map(p=>p[0]))];
   if(!view||grow[0]<v[0]+20||grow[1]>v[1]-20||grow[2]<v[2]+20||grow[3]>v[3]-20){const pad=.08*Math.max(grow[1]-grow[0],grow[3]-grow[2]);buildMap([grow[0]-pad,grow[1]+pad,grow[2]-pad,grow[3]+pad])}
   const p=f.drone.at(-1);if(f.target){mark.setAttribute('transform',`translate(${f.target[1]} ${-f.target[0]})`);mark.setAttribute('visibility','visible')}
@@ -277,7 +282,7 @@ function headline(){const head=(text,sub,cls)=>{if($('headline').textContent!=te
   if(r)return head({PASS:'✓ Pass: the drone kept to the rule',FAIL:'✕ Fail: the drone broke the rule',ERROR:'The test could not finish',STOPPED:'Flight stopped',OBSERVED:'Flight finished, no pass or fail'}[r.status],f.test.title,{PASS:'good',FAIL:'bad',ERROR:'bad'}[r.status]);
   if(f.spoiled==null)return head(tape?'Flying the route. The link is still perfect':f.phase,'Next: '+f.test.title);
   head(doing()+'. Link: '+linkText(),`${length(Math.floor(clock()-f.spoiled))} of ${length(f.test.total)}${f.test.steps.length>1&&f.step!=null&&!f.hand?', step '+(f.step+1):''}. ${f.rule}`,f.link&&!f.link.up?'bad':'good')}
-function slow(){headline();if(!tape){$('stop').hidden=!running();if(!running())$('stop').disabled=false;$('hand').hidden=!running()||f.spoiled==null;if($('start'))$('start').disabled=!online||!!running()||!!$('error').textContent}
+function slow(){headline();if(!tape){$('stop').hidden=!running();if(!running())$('stop').disabled=false;$('hand').hidden=!running()||f.spoiled==null;$('gcs').hidden=!running()||!f.url;if(f.url)$('gcslink').href=f.url;if($('start'))$('start').disabled=!online||!!running()||!!$('error').textContent}
   const p=f.drone.at(-1);$('mode').textContent=p?doing():'–';$('linknow').textContent=linkText();
   $('dist').textContent=p?Math.round(p.d)+' m':'–';$('alt').textContent=p?Math.round(Math.max(0,p.alt))+' m':'–';
   if(performance.now()-drawn>(f.drone.length>1500?1000:200)||f.result&&drawn!=1/0){drawn=f.result?1/0:performance.now();drawMap();drawPlot();

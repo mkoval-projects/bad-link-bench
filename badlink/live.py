@@ -16,15 +16,15 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import clock, plan, report, rules, scenario
+from . import clock, mini_gcs, plan, report, rules, scenario
 from .drone import M, ROOT, metres, mode_of
 from .link import UP, Decider, Timeline
 from .stream import Buckets, Curve, Stream, beat_buckets
 
 PAGE = Path(__file__).with_name("live.html")
 INSTANCE = 20       # pytest uses 10-13 and badlink.run 40-47, so they can run at the same time
-FIXED = {"run", "phase", "spoiled", "manual", "result"}     # few, always kept
-NOTES = {"mode", "text", "step", "order"}                            # the newest 500 are kept
+FIXED = {"operator", "run", "phase", "spoiled", "manual", "result"}     # few, always kept
+NOTES = {"route", "mode", "text", "step", "order"}                            # the newest 500 are kept
 
 
 class Flight(scenario.Watcher):
@@ -44,7 +44,7 @@ class Flight(scenario.Watcher):
         self.parts = {}
         self.spoiled_at = None
         self.stopped = self.by_hand = self.done = False
-        self.seen = {"observer": 0, "station": 0, "link": 0}
+        self.seen = {"observer": 0, "station": 0, "link": 0, "routes": 0}
         self.shown = set()          # messages the page was told about and that are still in the link
         self.last_mode = None
         self.add("run", key=test.key, test=test.data, rule=test.rule_text)
@@ -93,6 +93,9 @@ class Flight(scenario.Watcher):
     def started(self, **parts):
         parts["station"].stream(M.MAVLINK_MSG_ID_GLOBAL_POSITION_INT, 2)
         self.parts = parts
+
+    def operator_ready(self, url):
+        self.add("operator", url=url)
 
     def spoiled(self, start):
         self.spoiled_at = start
@@ -167,12 +170,16 @@ class Flight(scenario.Watcher):
             if m.get_type() == "GLOBAL_POSITION_INT" and m.lat:
                 north, east = (round(v, 1) for v in metres(m.lat, m.lon))
                 self.add("screen", t, n=north, e=east, clock=m.time_boot_ms / 1000)
+        if hasattr(self.parts["station"], "routes"):
+            for t, points in self._new("routes", self.parts["station"].routes):
+                self.add("route", t, points=[[round(v) for v in p] for p in points])
         for e in self._new("link", self.parts["link"].events):
             if e["kind"] == "link":
                 self.add("link", e["t"], up=e["up"], loss=e["loss"], delay=e["delay"])
                 continue
-            what = {"HEARTBEAT": "beat", "COMMAND_LONG": "order", "COMMAND_INT": "order"}.get(e["type"]) if e["dir"] == UP \
-                else {"GLOBAL_POSITION_INT": "position", "COMMAND_ACK": "answer"}.get(e["type"])
+            what = {"HEARTBEAT": "beat", "COMMAND_LONG": "order", "COMMAND_INT": "order",
+                    "MISSION_COUNT": "order", "MISSION_ITEM_INT": "order"}.get(e["type"]) if e["dir"] == UP \
+                else {"GLOBAL_POSITION_INT": "position", "COMMAND_ACK": "answer", "MISSION_ACK": "answer"}.get(e["type"])
             if e["kind"] == "arrived":
                 if e["id"] in self.shown:
                     self.shown.discard(e["id"])
@@ -241,7 +248,7 @@ def setup():
     mine, broken = plan.saved()
     listed = lambda tests, own: [{"key": t.key, "own": own, "test": t.data} for t in tests]
     return {"tests": listed(rules.TESTS, False) + listed(mine, True), "broken": broken,
-            "qualities": plan.QUALITIES, "route": scenario.MISSION, "spoil_at": scenario.SPOIL_AT_M, "spacing": 0.5}
+            "qualities": plan.QUALITIES, "route": scenario.MISSION, "mini_gcs": mini_gcs.installed(), "spoil_at": scenario.SPOIL_AT_M, "spacing": 0.5}
 
 
 def handler(bench):

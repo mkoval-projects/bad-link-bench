@@ -172,6 +172,7 @@ def read(data, key="custom"):
     if not isinstance(title, str) or not 1 <= len(title.strip()) <= 80:
         raise ValueError("Test: the name must have 1 to 80 characters")
     out = {"title": title.strip(), "start": r.choice("start", ("air", "ground"), "air"),
+           "operator": r.choice("operator", ("bench", "mini_gcs"), "bench"),
            "steps": [read_step(s, f"Step {i}") for i, s in enumerate(r.items("steps", 200), 1)]}
     if not out["steps"]:
         raise ValueError("Test: add at least one link step")
@@ -193,6 +194,8 @@ def read(data, key="custom"):
         if order["at"] >= out["total"]:
             raise ValueError(f"Order {i}: its time is after the end of the test")
         out["orders"].append(order)
+    if out["orders"] and out["operator"] == "mini_gcs":
+        raise ValueError("Test: with Mini GCS you give the orders yourself, so remove the ones in the test")
     out["orders"].sort(key=lambda o: o["at"])
 
     d = Reader(r.get("drone", {}), "Drone")

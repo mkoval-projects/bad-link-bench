@@ -15,7 +15,7 @@ from pymavlink import mavutil  # noqa: E402
 
 M = mavutil.mavlink
 ROOT = Path(__file__).resolve().parent.parent
-HOME = (-35.363261, 149.165230)
+HOME = (43.095, 11.645)      # the demo field of Mini GCS, so that its map and terrain fit
 MODES = {0: "STABILIZE", 3: "AUTO", 4: "GUIDED", 5: "LOITER", 6: "RTL", 9: "LAND"}
 AUTO = 3
 PREARM_OK = M.MAV_SYS_STATUS_PREARM_CHECK
@@ -46,7 +46,7 @@ class Simulator:
         self.out = open(self.folder / "simulator.log", "w")
         self.process = subprocess.Popen(
             [str(ROOT / "sim/arducopter"), "--model", "quad", "--speedup", "1",
-             "--home", f"{HOME[0]},{HOME[1]},584,0", f"-I{instance}", "-w",
+             "--home", f"{HOME[0]},{HOME[1]},302,0", f"-I{instance}", "-w",
              "--defaults", f"{ROOT / 'sim/copter.parm'},{extra}"],
             cwd=self.folder, stdout=self.out, stderr=subprocess.STDOUT)
 
@@ -118,6 +118,20 @@ class Client:
                 self.changed.wait(left / clock.speed)
                 box, _, position = self.inbox.since(position)
 
+    def must(self, result, what):
+        if result is None:
+            raise RuntimeError(f"setup failed: {what}")
+        return result
+
+    def read_param(self, name):
+        for _ in range(5):
+            t = clock.now()
+            self.send("param_request_read", 1, 1, name.encode(), -1)
+            got = self.wait({"PARAM_VALUE"}, t, 2, lambda m: m.param_id == name)
+            if got:
+                return got[1].param_value
+        raise RuntimeError(f"setup failed: cannot read {name}")
+
     def close(self):
         self.running = False
         for t in self.threads:
@@ -144,20 +158,6 @@ class Station(Client):
             if clock.now() - due > 3:       # after a long stall, do not send a burst
                 due = clock.now()
             clock.sleep(max(0, due - clock.now()))
-
-    def must(self, result, what):
-        if result is None:
-            raise RuntimeError(f"setup failed: {what}")
-        return result
-
-    def read_param(self, name):
-        for _ in range(5):
-            t = clock.now()
-            self.send("param_request_read", 1, 1, name.encode(), -1)
-            got = self.wait({"PARAM_VALUE"}, t, 2, lambda m: m.param_id == name)
-            if got:
-                return got[1].param_value
-        raise RuntimeError(f"setup failed: cannot read {name}")
 
     def upload_mission(self, points, altitude):
         """Take off, then keep visiting points given as (metres north, metres east)."""

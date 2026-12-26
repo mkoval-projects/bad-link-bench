@@ -89,6 +89,44 @@ GitHub Pages. To record the flights again into `docs/`:
 .venv/bin/python -m badlink.record
 ```
 
+## Be the operator yourself, with Mini GCS
+
+[Mini GCS](https://github.com/Nikita-Beliaiev/mini-gcs) is an open-source control
+station by Mykyta Beliaiev (MIT licence). It is a separate program, not part of this
+project. The bad link sits between it and the drone:
+
+```
+Mini GCS page  <->  its bridge  <->  bad link  <->  simulated drone
+```
+
+Set it up once, next to this project's folder (it needs Node.js 24 and Python 3.12, or newer):
+
+```bash
+git clone https://github.com/Nikita-Beliaiev/mini-gcs ../mini-gcs
+cd ../mini-gcs && npm ci && npm run build
+cd bridge && python3 -m venv .venv && .venv/bin/pip install -e .
+```
+
+Then, in the live view, set "The operator is" to "you, with Mini GCS" and press
+Start. When the page says it is your turn, open Mini GCS, draw a route and upload
+it. The drone takes off by itself. Mini GCS shows what gets through the bad link;
+the live view shows the truth.
+
+- **Start in the air:** the link goes bad when the drone starts flying your route.
+- **Start on the ground:** the link is bad from the beginning, so you can see
+  whether a route can be uploaded at all.
+
+What we saw, one flight each, with Mini GCS commit 6322476:
+
+| Link | What Mini GCS did |
+|---|---|
+| Everything 3 s late, in flight | "No active alerts" and "Link quality 100%", while the position was 3 s old |
+| Everything 3 s late, on the ground | The route could not be uploaded: it waits 3 times 0.8 s for each answer, which is less than the delay. It said so |
+| Half the messages lost, on the ground | The upload failed after 10 s, and it said so. Another try might work |
+| 3 s down, 1 s up | A heartbeat came every 4.0 s. The alert needs more than 3 s of silence, so by its rule it shows for at most 1 s in 4. The drone went home by itself |
+| Cut for 20 s | The drone turned home 5 s into the silence. Mini GCS showed AUTO until the link came back, then RTL within a second |
+| Mini GCS's own "Link loss" button | It hides the data for 10 s, but the bridge still sent all 10 heartbeats, so the drone's failsafe is not tested |
+
 ## Set up your own test
 
 Everything on the setup form can also be written in a JSON file in `my_tests/`.
@@ -213,6 +251,7 @@ This is how the ArduPilot setting is designed to work, not an ArduPilot bug.
 | `badlink/rules.py` | Scenarios and safety limits |
 | `badlink/report.py` | HTML report |
 | `badlink/live.py`, `live.html` | Live view in the browser |
+| `badlink/mini_gcs.py` | Mini GCS as the operator |
 | `badlink/record.py` | Records flights for the replay page in `docs/` |
 
 ## Limits

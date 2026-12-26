@@ -208,12 +208,15 @@ class BadLink:
     and an "arrived" one when it leaves. A lost message has only the first.
     A "link" one says how the way to the drone is from now on."""
 
-    def __init__(self, drone_port, log_path, seed=1):
+    def __init__(self, drone_port, log_path, seed=1, station_port=None, delivered=None):
+        """station_port: where a station waits that does not speak first.
+        delivered(way, raw): called with every message that got through."""
         self.seed = seed
         self.events = Stream()
         self.log = MessageLog(log_path)
         self.lock = threading.Lock()
-        self.station_addr = None
+        self.station_addr = ("127.0.0.1", station_port) if station_port else None
+        self.delivered = delivered
         self.error = None
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
@@ -267,6 +270,8 @@ class BadLink:
             else:
                 continue        # the station has not said anything yet
             entry["fate"], entry["sent_at"] = "delivered", now
+            if self.delivered:
+                self.delivered(entry["dir"], raw)
             self.log.write(entry)
             self.events.append({"kind": "arrived", "id": number, "t": now, "dir": entry["dir"],
                                 "type": entry["type"]})
