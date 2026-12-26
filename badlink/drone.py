@@ -83,6 +83,14 @@ class Client:
         params = list(params) + [0] * (7 - len(params))
         self.send("command_long", 1, 1, cmd, 0, *params)
 
+    def stream(self, msg_id, hz):
+        """Ask the drone to send this message hz times a second."""
+        t = time.monotonic()
+        self.command(M.MAV_CMD_SET_MESSAGE_INTERVAL, msg_id, 1e6 / hz)
+        ack = self.wait({"COMMAND_ACK"}, t, 5, lambda m: m.command == M.MAV_CMD_SET_MESSAGE_INTERVAL)
+        if ack is None or ack[1].result != M.MAV_RESULT_ACCEPTED:
+            raise RuntimeError("setup failed: cannot set message rate")
+
     def wait(self, kinds, since, timeout, test=lambda m: True):
         """First (time, message) of these kinds received after `since`, or None."""
         end = time.monotonic() + timeout
@@ -165,9 +173,10 @@ class Station(Client):
                       round(lat * 1e7), round(lon * 1e7), alt)
             t = time.monotonic()
 
-    def set_auto_and_arm(self):
+    def set_auto_and_arm(self, healthy=lambda: None):
         end = time.monotonic() + 90     # the drone needs time to get a position fix
         while time.monotonic() < end:
+            healthy()
             # While starting up, the simulated remote control can switch the mode
             # back, so check it on a fresh heartbeat before every attempt.
             t = time.monotonic()
@@ -193,12 +202,8 @@ class Observer(Client):
         super().__init__(f"tcp:127.0.0.1:{port}", sysid=254)
 
     def start_streams(self):
-        for msg_id, hz in ((M.MAVLINK_MSG_ID_GLOBAL_POSITION_INT, 5), (M.MAVLINK_MSG_ID_HEARTBEAT, 5)):
-            t = time.monotonic()
-            self.command(M.MAV_CMD_SET_MESSAGE_INTERVAL, msg_id, 1e6 / hz)
-            ack = self.wait({"COMMAND_ACK"}, t, 5, lambda m: m.command == M.MAV_CMD_SET_MESSAGE_INTERVAL)
-            if ack is None or ack[1].result != M.MAV_RESULT_ACCEPTED:
-                raise RuntimeError("setup failed: observer cannot set message rate")
+        self.stream(M.MAVLINK_MSG_ID_GLOBAL_POSITION_INT, 5)
+        self.stream(M.MAVLINK_MSG_ID_HEARTBEAT, 5)
 
     def positions(self, since=0):
         """[(time, drone clock in s, metres from home, altitude in m)]"""

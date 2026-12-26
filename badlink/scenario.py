@@ -30,13 +30,27 @@ class Result:
         return "PASS" if self.checks and all(c.ok for c in self.checks) else "FAIL"
 
 
-def run(scenario, folder, instance, params, seed=1, link_check=True):
+class Watcher:
+    """Follows a flight while it happens. This one does nothing; see live.py."""
+    stopped = False         # set to True to end the flight early
+
+    def phase(self, text):
+        """What the flight is doing now, in plain words."""
+
+    def started(self, **parts):
+        """The drone answers. parts: link, station, observer."""
+
+    def spoiled(self, start):
+        """The link went bad at this time."""
+
+
+def run(scenario, folder, instance, params, seed=1, link_check=True, watcher=None):
     """Fly one scenario. link_check: also run onboard/link_check.lua on the drone."""
     result = Result(scenario, params | {"SCR_ENABLE": int(link_check)}, link_check)
     folder = Path(folder)
     parts = []
     try:
-        _fly(result, folder, instance, seed, parts)
+        _fly(result, folder, instance, seed, parts, watcher or Watcher())
     except Exception:
         result.error = traceback.format_exc()
     finally:
@@ -48,8 +62,9 @@ def run(scenario, folder, instance, params, seed=1, link_check=True):
     return result
 
 
-def _fly(result, folder, instance, seed, parts):
+def _fly(result, folder, instance, seed, parts, watcher):
     sc = result.scenario
+    watcher.phase("Starting the simulated drone")
     sim = Simulator(folder, instance, result.params, result.link_check)
     parts.append(sim)
     link = BadLink(sim.station_port, folder / "messages.jsonl", seed)
@@ -60,6 +75,8 @@ def _fly(result, folder, instance, seed, parts):
     parts.append(observer)
 
     def healthy():
+        if watcher.stopped:
+            raise RuntimeError("stopped by the user")
         sim.check_alive()
         if link.error:
             raise RuntimeError(f"link failed: {link.error}")
@@ -67,6 +84,7 @@ def _fly(result, folder, instance, seed, parts):
     # --- clean link: prepare and take off ---
     station.must(station.wait({"HEARTBEAT"}, 0, 30), "no heartbeat from the drone")
     observer.start_streams()
+    watcher.started(link=link, station=station, observer=observer)
     for name, value in result.params.items():
         actual = station.read_param(name)
         if abs(actual - value) > 1e-4:
@@ -74,8 +92,12 @@ def _fly(result, folder, instance, seed, parts):
     if result.link_check:
         station.must(observer.wait({"STATUSTEXT"}, 0, 30, lambda m: m.text == "Link check: running"),
                      "the onboard link check did not start")
+    healthy()
+    watcher.phase("Sending the route to the drone")
     station.upload_mission(MISSION, ALTITUDE_M)
-    station.set_auto_and_arm()
+    watcher.phase("Waiting until the drone knows its position")
+    station.set_auto_and_arm(healthy)
+    watcher.phase("Taking off and starting the route. The link is still perfect")
     end = time.monotonic() + 90
     while True:
         healthy()
@@ -89,11 +111,13 @@ def _fly(result, folder, instance, seed, parts):
     # Always spoil the link half a second after a heartbeat, so runs are comparable.
     beat = station.last_beat
     while station.last_beat == beat:
+        healthy()
         time.sleep(0.005)
     time.sleep(max(0, station.last_beat + 0.5 - time.monotonic()))
     if observer.modes()[-1][1:] != ("AUTO", True):
         raise RuntimeError("setup failed: the drone was not flying its mission")
     start = link.set_profile(sc.profile)
+    watcher.spoiled(start)
 
     # --- bad link: watch, and give the order if the scenario has one ---
     first_order = last_order = confirmed = None

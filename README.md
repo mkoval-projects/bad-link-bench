@@ -1,5 +1,7 @@
 # Bad link test bench
 
+**[Watch five recorded flights in your browser](https://mkoval-projects.github.io/bad-link-bench/)**
+
 What does a drone do when its radio link goes bad? This tool flies a simulated
 drone, spoils the link between the drone and its operator, and checks the
 reaction against safety rules written in advance.
@@ -42,13 +44,39 @@ Then open `report.html`. Every run is also kept in `runs/` (about 40 MB each) wi
 Only the quick checks, without the simulator (about 2 seconds):
 
 ```bash
-.venv/bin/python -m pytest tests/test_link.py tests/test_rules.py
+.venv/bin/python -m pytest tests/test_link.py tests/test_rules.py tests/test_live.py
 ```
 
 Try another drone setting:
 
 ```bash
 .venv/bin/python -m pytest tests/test_drone.py --drone-param FS_GCS_TIMEOUT=3
+```
+
+## Watch a flight live
+
+```bash
+.venv/bin/python -m badlink.live
+```
+
+This opens a page on your own computer. Pick a test, press Start and watch:
+
+- messages travelling between the operator and the drone, and where they get lost
+- the real drone on a map, next to where the operator *thinks* it is
+- how close the built-in timer and the smarter check are to sending it home
+
+![Replay page: the drone goes home on a flapping link](docs/live.png)
+
+Take-off needs about a minute. The page runs the same flight code as the tests.
+The only difference is that the operator also asks for the drone's position, twice
+a second. The two gauges are worked out from the messages that reached the drone,
+not read from the drone itself.
+
+The same page can replay recorded flights without a simulator, for example on
+GitHub Pages. To record the flights again into `docs/`:
+
+```bash
+.venv/bin/python -m badlink.record
 ```
 
 ## Scenarios and rules
@@ -130,6 +158,8 @@ This is how the ArduPilot setting is designed to work, not an ArduPilot bug.
 | `badlink/scenario.py` | One flight from take-off to result |
 | `badlink/rules.py` | Scenarios and safety limits |
 | `badlink/report.py` | HTML report |
+| `badlink/live.py`, `live.html` | Live view in the browser |
+| `badlink/record.py` | Records flights for the replay page in `docs/` |
 
 ## Limits
 
