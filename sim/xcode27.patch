@@ -1,0 +1,13 @@
+diff --git a/libraries/AP_Common/AP_FWVersion.h b/libraries/AP_Common/AP_FWVersion.h
+index 95a7eb5..8a2d7cc 100644
+--- a/libraries/AP_Common/AP_FWVersion.h
++++ b/libraries/AP_Common/AP_FWVersion.h
+@@ -4,7 +4,7 @@
+ #include <AP_Common/AP_Common.h>
+ #include <AP_HAL/AP_HAL_Boards.h>
+ 
+-class PACKED AP_FWVersion {
++class AP_FWVersion {
+ 
+ public:
+     /**
