@@ -15,6 +15,7 @@ from .stream import Buckets, Curve, beat_buckets
 
 RETRY_S = 1
 SILENT_S = 10                       # the observer must hear the drone at least this often
+OLD_STICKS_S = 0.2                  # older stick positions than this count as old
 MIN_FREE_BYTES = 2_000_000_000      # stop before the disk is full
 ORDER_ACK = {"home": M.MAV_CMD_NAV_RETURN_TO_LAUNCH, "start": M.MAV_CMD_COMPONENT_ARM_DISARM,
              "goto": M.MAV_CMD_DO_REPOSITION}
@@ -55,8 +56,45 @@ class OrderState:
         return mode == "RTL" if self.order.what == "home" else mode == "AUTO" and armed
 
 
+class Tally:
+    """How one link has been so far: connected time, silences, reconnections."""
+
+    def __init__(self, start):
+        self.start = self.since = start
+        self.up, self.loss = True, 0.0
+        self.up_s = self.good_s = 0.0               # connected time, and the same without the lost share
+        self.silence = self.longest_silence = 0.0
+        self.connections = 0
+        self.bands = Buckets(1000, lambda a, b: (a[0], a[1] + b[1], a[2] + b[2]))   # (time, seconds, seconds up)
+
+    def until(self, t):
+        """Add up the time the link has spent in its present state."""
+        dt = max(t - self.since, 0)
+        if not dt:
+            return
+        self.bands.add((self.since - self.start, dt, dt * self.up))
+        self.up_s += dt * self.up
+        self.good_s += dt * self.up * (1 - self.loss)
+        self.silence = 0.0 if self.up else self.silence + dt
+        self.longest_silence = max(self.longest_silence, self.silence)
+        self.since = t
+
+    def change(self, t, up, loss):
+        self.until(t)
+        self.connections += up and not self.up
+        self.up, self.loss = up, loss
+
+    def connected(self, t):
+        """Seconds of working link from the start until t."""
+        return self.up_s + max(t - self.since, 0) * self.up
+
+    def facts(self, seconds):
+        return {"connected": self.up_s / seconds, "quality": self.good_s / seconds,
+                "longest_silence_s": self.longest_silence, "connections": self.connections}
+
+
 class Recorder:
-    def __init__(self, link, station, observer, folder, simulator_pid, start, orders):
+    def __init__(self, link, station, observer, folder, simulator_pid, start, orders, sticks=None):
         self.link, self.station, self.observer = link, station, observer
         self.folder, self.start = folder, start
         self.pids = [os.getpid(), simulator_pid]
@@ -66,6 +104,12 @@ class Recorder:
                    "station": station.inbox.newer(start, time_of)[1] - len(station.inbox.newer(start, time_of)[0])}
         recent, position = link.events.newer(start - 2, lambda e: e["t"])
         self.at["link"] = position - len(recent)
+        self.sticks, self.stick_tally = sticks, Tally(start) if sticks else None
+        if sticks:
+            recent, position = sticks.events.newer(start, lambda e: e["t"])
+            self.at["sticks"] = position - len(recent)
+        self.by_hand_s = self.old_sticks_s = self.oldest_sticks = 0.0
+        self.last_update = start
 
         self.first_fix = self.last_fix = None       # (our time, drone clock in s)
         self.last_heard = start
@@ -81,11 +125,7 @@ class Recorder:
         self.count = {d: {"sent": 0, "lost": 0} for d in (UP, DOWN)}
         self.command_arrived = None
         self.target = None                          # of the newest "goto" the drone accepted
-        self.state, self.state_since = (True, 0.0), start       # the link now: (up, loss)
-        self.up_s = self.good_s = 0.0               # connected time, and the same without the lost share
-        self.silence = self.longest_silence = 0.0
-        self.connections = 0
-        self.bands = Buckets(1000, lambda a, b: (a[0], a[1] + b[1], a[2] + b[2]))   # (time, seconds, seconds up)
+        self.tally = Tally(start)
         self.memory = []
         self.peak_memory = 0
         self.slept = 0.0
@@ -114,35 +154,30 @@ class Recorder:
         for t, m in self._new("observer", self.observer.inbox):
             self._drone_message(t, m)
         now = clock.now()
+        if self.sticks:
+            self._stick_age(now)
         if now - self.last_heard > SILENT_S * max(1, clock.speed / 10):
             raise RuntimeError(f"the observer has not heard the drone for {now - self.last_heard:.0f} s")
         if now >= self.next_minute:
             self.next_minute += 60 * (1 + (now - self.next_minute) // 60)
             self._minute(now)
 
-    def _link_until(self, t):
-        """Add up the time the link has spent in its present state."""
-        (up, loss), dt = self.state, max(t - self.state_since, 0)
-        if not dt:
-            return
-        self.bands.add((self.state_since - self.start, dt, dt * up))
-        self.up_s += dt * up
-        self.good_s += dt * up * (1 - loss)
-        self.silence = 0.0 if up else self.silence + dt
-        self.longest_silence = max(self.longest_silence, self.silence)
-        self.state_since = t
-
-    def connected(self, t):
-        """Seconds of working link from the start until t."""
-        return self.up_s + max(t - self.state_since, 0) * self.state[0]
+    def _stick_age(self, now):
+        for e in self._new("sticks", self.sticks.events):
+            if e["kind"] == "stick":
+                self.stick_tally.change(e["t"], e["up"], e["loss"])
+        if self.mode == "LOITER" and self.armed:
+            age, dt = self.sticks.age(now), now - self.last_update
+            self.by_hand_s += dt
+            self.old_sticks_s += dt * (age > OLD_STICKS_S)
+            self.oldest_sticks = max(self.oldest_sticks, age)
+        self.last_update = now
 
     def _link_event(self, e):
         t = e["t"] - self.start
         if e["kind"] == "link":
             if t >= 0:
-                self._link_until(e["t"])
-                self.connections += e["up"] and not self.state[0]
-                self.state = e["up"], e["loss"]
+                self.tally.change(e["t"], e["up"], e["loss"])
             return
         if e["kind"] == "arrived" and e["dir"] == UP and e["type"] in ("COMMAND_LONG", "COMMAND_INT") and t >= 0:
             self.command_arrived = e["t"]
@@ -174,7 +209,7 @@ class Recorder:
             self._orders_done(t)
         elif kind == "STATUSTEXT":
             self.texts.append((at, m.text))
-            if m.text.startswith(("GCS Failsafe", "Link check:")):
+            if m.text.startswith(("GCS Failsafe", "Link check:", "Radio Failsafe")) and "Cleared" not in m.text:
                 self.triggers.append((at, m.text))
         elif kind == "HEARTBEAT":
             mode, armed = mode_of(m)
@@ -202,7 +237,7 @@ class Recorder:
                     and t >= self.command_arrived >= o.first and o.done_by(self.mode, self.armed, self.target):
                 o.works = t
                 if o.up_needed is None:
-                    o.up_needed = self.connected(t) - o.up_at_first
+                    o.up_needed = self.tally.connected(t) - o.up_at_first
 
     def _gap_until(self, t):
         return max(self.gap, t - (self.last_beat if self.last_beat is not None else self.start))
@@ -212,10 +247,10 @@ class Recorder:
         state.last = now
         if state.first is None:
             state.first = now
-            state.up_at_first = self.connected(now)
+            state.up_at_first = self.tally.connected(now)
             for o in self.orders:
                 if o is not state and o.first is not None and o.works is None and o.replaced is None:
-                    o.replaced, o.up_needed = now, self.connected(now) - o.up_at_first
+                    o.replaced, o.up_needed = now, self.tally.connected(now) - o.up_at_first
             if state.done_by(self.mode, self.armed):
                 state.already, state.works, state.up_needed = True, now, 0.0
 
@@ -243,14 +278,17 @@ class Recorder:
     def facts(self, stop):
         if self.first_fix is None or self.last_fix[0] - self.first_fix[0] < 1:
             raise RuntimeError("the observer lost the drone, results would be meaningless")
-        self._link_until(stop)
+        self.tally.until(stop)
+        if self.sticks:
+            self.stick_tally.until(stop)
         alone = next(iter(self.home_alone), None)
         seconds = stop - self.start
         near = [s for t, s in self.triggers if alone is not None and abs(t - alone) < 2]
         return {
             "watched_s": seconds,
-            "link": {"connected": self.up_s / seconds, "quality": self.good_s / seconds,
-                     "longest_silence_s": self.longest_silence, "connections": self.connections},
+            "link": self.tally.facts(seconds),
+            "sticks": self.stick_tally.facts(seconds) | {
+                "by_hand_s": self.by_hand_s, "old_s": self.old_sticks_s, "oldest_s": self.oldest_sticks} if self.sticks else None,
             "clock_ratio": (self.last_fix[1] - self.first_fix[1]) / (self.last_fix[0] - self.first_fix[0]),
             "slept_s": self.slept,
             "modes": self.modes_seen,
@@ -260,7 +298,7 @@ class Recorder:
             "orders": [{"what": o.order.what, "at_s": o.first and o.first - self.start, "sent": o.sent,
                         "already": o.already, "works_s": o.works and o.works - o.first,
                         "target": o.order.target, "replaced": o.replaced is not None,
-                        "up_s": self.up_s - o.up_at_first if o.up_needed is None and o.first else o.up_needed,
+                        "up_s": self.tally.up_s - o.up_at_first if o.up_needed is None and o.first else o.up_needed,
                         "confirm_s": o.confirmed and o.confirmed - o.first} for o in self.orders],
             "landed_s": self.landed,
             "final_distance_m": self.distance,
@@ -274,7 +312,7 @@ class Recorder:
 
     def timeline(self):
         return {"positions": self.curve.points(), "modes": list(self.modes), "heartbeats": self.beats.items,
-                "link": self.bands.items}
+                "link": self.tally.bands.items, "sticks": self.stick_tally.bands.items if self.sticks else None}
 
     def close(self):
         self.minutes_file.close()

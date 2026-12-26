@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import clock, mini_gcs, plan, report, rules, scenario
 from .drone import M, ROOT, metres, mode_of
-from .link import UP, Decider, Timeline
+from .link import STICKS, UP, Decider, Timeline
 from .stream import Buckets, Curve, Stream, beat_buckets
 
 PAGE = Path(__file__).with_name("live.html")
@@ -38,13 +38,14 @@ class Flight(scenario.Watcher):
         self.tape = [] if keep_tape else None       # every event; only for short recordings
         self.fixed, self.notes, self.fast = [], deque(maxlen=500), Stream()
         self.path, self.beats = Curve(1000), beat_buckets()
-        self.bands = Buckets(1000, lambda a, b: (a[0], *(x + y for x, y in zip(a[1:], b[1:]))))
-        self.link = None            # newest "link" event
+        bands = lambda: Buckets(1000, lambda a, b: (a[0], *(x + y for x, y in zip(a[1:], b[1:]))))
+        self.bands, self.stick_bands = bands(), bands()
+        self.link = self.stick = self.signal = None     # newest event of each kind
         self.lock = threading.Lock()
         self.parts = {}
         self.spoiled_at = None
         self.stopped = self.by_hand = self.done = False
-        self.seen = {"observer": 0, "station": 0, "link": 0, "routes": 0}
+        self.seen = {"observer": 0, "station": 0, "link": 0, "routes": 0, "sticks": 0}
         self.shown = set()          # messages the page was told about and that are still in the link
         self.last_mode = None
         self.add("run", key=test.key, test=test.data, rule=test.rule_text)
@@ -62,11 +63,14 @@ class Flight(scenario.Watcher):
                 self.notes.append(e)
             elif kind == "drone":
                 self.path.sample(e["t"], math.hypot(e["n"], e["e"]), e["n"], e["e"], e["alt"], e["clock"])
-            elif kind == "link":
-                if self.link and e["t"] > self.link["t"]:
-                    long = e["t"] - self.link["t"]
-                    self.bands.add((self.link["t"], long, long * self.link["up"], long * self.link["up"] * (1 - self.link["loss"])))
-                self.link = e
+            elif kind in ("link", "stick"):
+                bands, last = (self.bands, self.link) if kind == "link" else (self.stick_bands, self.stick)
+                if last and e["t"] > last["t"]:
+                    long = e["t"] - last["t"]
+                    bands.add((last["t"], long, long * last["up"], long * last["up"] * (1 - last["loss"])))
+                setattr(self, kind, e)
+            elif kind == "signal":
+                self.signal = e
             elif kind == "sent" and e["what"] == "beat":
                 self.beats.add((e["t"], 1, int(e["lost"])))
 
@@ -81,9 +85,10 @@ class Flight(scenario.Watcher):
                     for t, _, n, e, alt, c in self.path.points() if t < since]
             old += [{"kind": "beats", "t": t, "sent": sent, "lost": lost} for t, sent, lost in self.beats.items if t < since]
             old += [{"kind": "band", "t": t, "long": long, "up": up, "good": good} for t, long, up, good in self.bands.items]
-            recent = [e for e in recent if e["kind"] != "link"]
-            if self.link:
-                old.append(self.link)
+            old += [{"kind": "stickband", "t": t, "long": long, "up": up, "good": good}
+                    for t, long, up, good in self.stick_bands.items]
+            recent = [e for e in recent if e["kind"] not in ("link", "stick", "signal")]
+            old += [e for e in (self.link, self.stick, self.signal) if e]
             return sorted(old, key=lambda e: e["t"]) + recent, position
 
     # --- called by the scenario ---
@@ -112,12 +117,13 @@ class Flight(scenario.Watcher):
         self.stopped = True
 
     def change_link(self, data):
-        """Replace the rest of the plan with this link, from now on."""
+        """Replace the rest of the plan for the data link, or for the sticks if `data` names them."""
         step = plan.read_step(data, "Link", seconds=plan.LONGEST)
-        if self.spoiled_at is None or self.done or self.stopped:
+        what = "sticks" if STICKS in data else "link"
+        if self.spoiled_at is None or self.done or self.stopped or not self.parts.get(what):
             return False
         self.by_hand = True
-        self.add("manual", self.parts["link"].set_timeline(Timeline([plan.make_step(step)])), step=step)
+        self.add("manual", self.parts[what].set_timeline(Timeline([plan.make_step(step)])), step=step, link=what)
         return True
 
     # --- the flight itself ---
@@ -173,6 +179,9 @@ class Flight(scenario.Watcher):
         if hasattr(self.parts["station"], "routes"):
             for t, points in self._new("routes", self.parts["station"].routes):
                 self.add("route", t, points=[[round(v) for v in p] for p in points])
+        if self.parts.get("sticks"):
+            for e in self._new("sticks", self.parts["sticks"].events):
+                self.add(e["kind"], e["t"], **{k: v for k, v in e.items() if k not in ("kind", "t")})
         for e in self._new("link", self.parts["link"].events):
             if e["kind"] == "link":
                 self.add("link", e["t"], up=e["up"], loss=e["loss"], delay=e["delay"])
@@ -223,8 +232,15 @@ class Bench:
 def preview(data):
     """How the link to the drone will behave: {"columns": [share up, 0..1], "quality": ..., ...}"""
     test = plan.settle(plan.read(data))
-    decider = Decider(test.timeline, UP, test.seed)
-    n = int(min(max(test.total * 2, 400), 40_000))
+    out = look_ahead(test, UP) | {"seed": test.seed, "total": plan.length(test.total), "rule": test.rule_text}
+    if test.pilot:
+        out["sticks"] = look_ahead(test, STICKS)
+    return out
+
+
+def look_ahead(test, way):
+    decider = Decider(test.timeline, way, test.seed)
+    n = int(min(max(test.total * 2, 400), 40_000)) if way != STICKS else int(min(max(test.total * 20, 400), 40_000))
     good, longest, run, columns = 0.0, 0, 0, [[0, 0] for _ in range(400)]
     for i in range(n):
         up, loss, _ = decider.state((i + 0.5) * test.total / n)
@@ -234,8 +250,7 @@ def preview(data):
         column = columns[i * 400 // n]
         column[0], column[1] = column[0] + up, column[1] + 1
     return {"columns": [round(up / c, 2) for up, c in columns], "quality": good / n,
-            "name": plan.quality_name(good / n), "longest": plan.length(round(longest * test.total / n)),
-            "seed": test.seed, "total": plan.length(test.total), "rule": test.rule_text}
+            "name": plan.quality_name(good / n), "longest": plan.length(round(longest * test.total / n, 1 if way == STICKS else None))}
 
 
 def page(**extra):

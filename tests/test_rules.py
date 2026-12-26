@@ -16,7 +16,9 @@ def facts(key, **changes):
     f |= {"full_loss": {"home_alone_s": 5.5}, "flapping": {"home_alone_s": 17.6},
           "loss_50": {"orders": [order("home")]}, "delay_3s": {"orders": [order("home")]},
           "new_route": {"modes": ["AUTO", "GUIDED"], "orders": [order("goto")]},
-          "random_bad": {"modes": ["AUTO", "GUIDED"], "orders": [order("goto"), order("goto")]}}[key]
+          "random_bad": {"modes": ["AUTO", "GUIDED"], "orders": [order("goto"), order("goto")]},
+          "sticks_lost": {"modes": ["LOITER", "RTL"], "home_alone_s": 1.1, "sticks": {"oldest_s": 1.1}},
+          "sticks_drops": {"modes": ["LOITER"], "sticks": {"oldest_s": 0.5}}}[key]
     return f | changes
 
 
@@ -48,6 +50,11 @@ def test_safe_behaviour_passes(key):
     ("new_route", {"home_alone_s": 20}),
     ("new_route", {"orders": [order("goto", up_s=5.1)]}),
     ("new_route", {"orders": [order("goto", works_s=None, up_s=5.1)]}),
+    ("sticks_lost", {"home_alone_s": None}),
+    ("sticks_lost", {"home_alone_s": 3.1}),
+    ("sticks_lost", {"modes": ["LOITER", "AUTO", "RTL"]}),
+    ("sticks_drops", {"home_alone_s": 5.0}),
+    ("sticks_drops", {"sticks": {"oldest_s": 1.1}}),
     ("random_bad", {"orders": [order("goto", works_s=None, up_s=2)]}),      # nothing worked at all
 ])
 def test_unsafe_behaviour_fails(key, changes):

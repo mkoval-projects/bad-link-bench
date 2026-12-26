@@ -70,8 +70,9 @@ table{border-collapse:collapse;width:100%;font-size:14px;margin-top:10px}th,td{t
 <div class="panel"><h2>Map</h2><svg id="map" viewBox="-70 -455 940 520" role="img" aria-label="Map with the planned route and the drone"></svg>
 <p class="legend"><span><i class="k"></i>Real drone and its path</span><span><i class="k o"></i>Where the operator sees it</span><span>- - Planned route</span><span><b>+</b> New target</span></p></div>
 <div class="panel"><h2>Drone</h2>
-<dl><dt>Doing</dt><dd id="mode">–</dd><dt>From home</dt><dd id="dist">–</dd><dt>Height</dt><dd id="alt">–</dd><dt>Operator's data</dt><dd id="age">–</dd><dt>Link now</dt><dd id="linknow">–</dd><dt>Link so far</dt><dd id="avg">–</dd></dl>
+<dl><dt>Doing</dt><dd id="mode">–</dd><dt>From home</dt><dd id="dist">–</dd><dt>Height</dt><dd id="alt">–</dd><dt>Operator's data</dt><dd id="age">–</dd><dt id="stickslabel" hidden>Sticks now</dt><dd id="sticksnow" hidden>–</dd><dt>Link now</dt><dd id="linknow">–</dd><dt>Link so far</dt><dd id="avg">–</dd></dl>
 <h2>What can send it home by itself</h2>
+<div class="gauge" id="g3" hidden>Radio failsafe: no sticks for <b id="nosticks">–</b><div class="bar" id="bar3"><i></i></div><p class="small" id="note3"></p></div>
 <div class="gauge" id="g1">Built-in timer: silent for <b id="silence">–</b><div class="bar" id="bar1"><i></i></div><p class="small" id="note1"></p></div>
 <div class="gauge" id="g2">Smarter check: heard <b id="heard">–</b><div class="bar" id="bar2"><i></i><u></u></div><p class="small" id="note2"></p></div>
 </div></div>
@@ -85,7 +86,7 @@ const SETUP=/*SETUP*/null,$=id=>document.getElementById(id),NS='http://www.w3.or
 const el=(tag,attrs,text)=>{const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e};
 const css={drone:'var(--drone)',screen:'var(--screen)',down:'var(--down)',bad:'var(--bad)',ink:'var(--ink)',ink2:'var(--ink2)'};
 let f,offset=-Infinity,online=false;
-const clean=()=>({test:null,phase:'',spoiled:null,drone:[],screen:null,mode:null,armed:false,home:null,landed:null,msgs:new Map(),arrived:[],beats:[],bands:[],link:null,target:null,tries:null,result:null,hand:false,step:null});
+const clean=()=>({test:null,phase:'',spoiled:null,drone:[],screen:null,mode:null,armed:false,home:null,landed:null,msgs:new Map(),arrived:[],beats:[],bands:[],stickBands:[],link:null,stick:null,signal:null,target:null,tries:null,result:null,hand:false,step:null});
 f=clean();
 const tape=SETUP.recordings?{events:[],at:0,next:0,playing:false}:null;      // replay instead of a live flight
 const clock=()=>tape?tape.at:performance.now()/1000+offset;
@@ -100,23 +101,26 @@ const ORDERS={home:'return home',start:'start or go on with the route',goto:'fly
 function note(t,text){const li=document.createElement('li'),a=document.createElement('time'),b=document.createElement('span');
   li.dataset.t=t;b.textContent=text;li.append(a,b);$('log').prepend(li);while($('log').children.length>300)$('log').lastChild.remove();
   a.textContent=f.spoiled==null||t<f.spoiled?'before':rel(t);return b}
-function endBand(t){const l=f.link;if(l&&t>l.t){const long=t-l.t;f.bands.push({t:l.t,long,up:long*l.up,good:long*l.up*(1-l.loss)});
-  pack(f.bands,2000,(a,b)=>({t:a.t,long:a.long+b.long,up:a.up+b.up,good:a.good+b.good}))}}
+function endBand(t,l=f.link,to=f.bands){if(l&&t>l.t){const long=t-l.t;to.push({t:l.t,long,up:long*l.up,good:long*l.up*(1-l.loss)});
+  pack(to,2000,(a,b)=>({t:a.t,long:a.long+b.long,up:a.up+b.up,good:a.good+b.good}))}}
 
 function take(e){const k=e.kind;
-  if(k=='run'){f.test=e.test;f.rule=e.rule;if(!tape)$('setup').hidden=true}
+  if(k=='run'){f.test=e.test;f.rule=e.rule;if(!tape){$('setup').hidden=true;drawHand()}}
   else if(k=='phase'){f.phase=e.text;note(e.t,e.text)}
   else if(k=='operator')f.url=e.url;
   else if(k=='route'){f.route=e.points;view=null;drawn=-1e9;note(e.t,`The drone has your whole route: ${e.points.length} point${e.points.length==1?'':'s'}`)}
   else if(k=='spoiled'){f.spoiled=e.t;note(e.t,'The test begins: '+f.test.title)}
   else if(k=='step'){f.step=e.number;if(f.test.steps.length>1)note(e.t,'Link step '+(e.number+1))}
-  else if(k=='manual'){f.hand=true;note(e.t,'You changed the link: '+wayText(e.step.to_drone))}
+  else if(k=='manual'){f.hand=true;note(e.t,e.link=='sticks'?'You changed the stick link: '+wayText(e.step.sticks):'You changed the link: '+wayText(e.step.to_drone))}
   else if(k=='link'){endBand(e.t);f.link=e}
   else if(k=='band')f.bands.push(e);
+  else if(k=='stick'){endBand(e.t,f.stick,f.stickBands);f.stick=e}
+  else if(k=='stickband')f.stickBands.push(e);
+  else if(k=='signal')f.signal=e;
   else if(k=='drone'){f.drone.push({...e,d:Math.hypot(e.n,e.e)});pack(f.drone,4000,(a,b)=>a.d>b.d?a:b)}
   else if(k=='screen')f.screen=e;
   else if(k=='mode'){const was=f.mode;f.mode=e.mode;
-    if(f.spoiled!=null){if(e.mode!=was&&was&&e.armed)note(e.t,{RTL:'The drone turns back and goes home',GUIDED:'The drone flies to the new target',AUTO:'The drone follows its route'}[e.mode]||'The drone is in mode '+e.mode);
+    if(f.spoiled!=null){if(e.mode!=was&&was&&e.armed)note(e.t,{RTL:'The drone turns back and goes home',GUIDED:'The drone flies to the new target',AUTO:'The drone follows its route',LOITER:'The pilot flies by hand'}[e.mode]||'The drone is in mode '+e.mode);
       if(e.mode=='RTL'&&was!='RTL')f.home??=e.t;
       if(f.armed&&!e.armed){f.landed=e.t;note(e.t,'The drone has landed and stopped its motors')}
       if(!f.armed&&e.armed){f.landed=null;note(e.t,'The drone starts its motors')}}
@@ -131,7 +135,7 @@ function take(e){const k=e.kind;
     const o=f.tries;if(o&&e.what=='order'&&!o.reached){o.reached=true;note(e.t,'The order reaches the drone')}
     if(o&&e.what=='answer'&&!o.answered){o.answered=true;note(e.t,"The drone's answer reaches the operator")}}
   else if(k=='text')note(e.t,'Drone says: '+e.text);
-  else if(k=='result'){endBand(e.t);f.link=null;f.result=e;f.end=e.t;showResult()}
+  else if(k=='result'){endBand(e.t);endBand(e.t,f.stick,f.stickBands);f.link=f.stick=null;f.result=e;f.end=e.t;showResult()}
 }
 function showResult(){const r=f.result;$('result').hidden=false;$('why').textContent=r.why;const t=$('checks');t.replaceChildren();
   $('reportlink').hidden=!r.report;if(!tape)$('setup').hidden=false;
@@ -149,7 +153,7 @@ $('stop').onclick=()=>{$('stop').disabled=true;post('/stop')};
 const h=(tag,props,...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids.filter(k=>k!=null));return e};
 const row=(...kids)=>h('div',{className:'row'},...kids),label=(text,...inputs)=>h('label',{},text+' ',...inputs);
 const UNITS=[['seconds',1],['minutes',60],['hours',3600],['days',86400]];
-let T,preview_timer,draw=()=>{};
+let T,preview_timer,draw=()=>{},drawHand=()=>{};
 const changed=()=>{clearTimeout(preview_timer);preview_timer=setTimeout(preview,250)};
 const number=(o,k,opt={})=>h('input',{type:'number',step:'any',min:opt.min??0,value:o[k]==null?'':+(o[k]*(opt.times||1)).toFixed(6),placeholder:opt.empty||'',
   oninput:e=>{o[k]=e.target.value===''?null:+e.target.value/(opt.times||1);changed()}});
@@ -169,12 +173,14 @@ function wayForm(w,redraw){const type=typeOf(w),levels=Object.entries(SETUP.qual
       known?null:label('Connected, %',number(w,'quality',{times:100})),label('Conditions change about every',time(w,'swing'))]:[]).filter(Boolean),
     ...(type=='flap'?[label('Down',time(w,'down')),label('Up',time(w,'up'))]:[]),
     ...(type=='cut'?[]:[label(type=='random'?'Lost while up, up to %':'Messages lost, %',number(w,'loss',{times:100})),label(type=='random'?'Late by up to':'Late by',time(w,'delay'))]))}
+const PILOT={flies:'sticks',receiver:'silent',reaction:'home',timeout:1,route_goes_on:false};
 const copy=x=>JSON.parse(JSON.stringify(x)),same=(a,b)=>JSON.stringify(a)==JSON.stringify(b);
 function stepForm(s,i){s.linked??=same(s.to_drone,s.to_operator);const again=()=>{draw();changed()};
   return h('div',{className:'card'},row(h('b',{},'Step '+(i+1)),label('lasts',time(s,'seconds')),label('',h('input',{type:'checkbox',checked:s.linked,onchange:e=>{s.linked=e.target.checked;s.to_operator=copy(s.to_drone);again()}}),' same in both directions'),
       T.steps.length>1?h('button',{type:'button',className:'small',onclick:()=>{T.steps.splice(i,1);again()}},'Remove'):null),
     s.linked?null:h('div',{className:'small'},'Operator to drone'),wayForm(s.to_drone,again),
-    ...(s.linked?[]:[h('div',{className:'small'},'Drone to operator'),wayForm(s.to_operator,again)]))}
+    ...(s.linked?[]:[h('div',{className:'small'},'Drone to operator'),wayForm(s.to_operator,again)]),
+    ...(T.pilot?[h('div',{className:'small'},"Pilot's sticks"),wayForm(s.sticks??={...PERFECT},again)]:[]))}
 function orderForm(o,i){const again=()=>{draw();changed()};
   return h('div',{className:'card'},row(label('Order',choice(Object.entries(ORDERS),o.what,v=>{o.what=v;o.north=o.east=null;again()})),label('at',time(o,'at')),
     ...(o.what=='goto'?[label('metres north',number(o,'north',{min:-2000,empty:'random'})),label('metres east',number(o,'east',{min:-2000,empty:'random'}))]:[]),
@@ -182,12 +188,20 @@ function orderForm(o,i){const again=()=>{draw();changed()};
     h('button',{type:'button',className:'small',onclick:()=>{T.orders.splice(i,1);again()}},'Remove')))}
 const clear=()=>{const t=copy(T);t.steps.forEach(s=>{if(s.linked)s.to_operator=copy(s.to_drone);delete s.linked});return t};
 function choose(test){T=copy(test);draw();preview()}
+function pilotForm(again){const P=T.pilot,R=T.rule,hands=T.start=='air'&&T.operator!='mini_gcs';
+  return h('fieldset',{},h('legend',{},"Pilot's sticks"),row(label('The remote control',choice([['','always works, not tested'],['route','is a backup: the drone flies its route'],...(hands?[['sticks','flies the drone by hand']]:[])],P?P.flies:'',v=>{
+      if(v)T.pilot={...PILOT,...P,flies:v};else{T.pilot=null;T.steps.forEach(s=>delete s.sticks)}if(v!='sticks')R.old_sticks_s=null;again()}))),
+    ...(P?[row(label('When the signal is gone, the receiver',choice([['silent','goes silent'],['holds','repeats the last sticks']],P.receiver,v=>{P.receiver=v;again()})),
+        label('and the drone',choice([['home','goes home'],['none','does nothing']],P.reaction,v=>{P.reaction=v;again()})),P.reaction=='home'?label('after a silence of',time(P,'timeout')):null,
+        P.reaction=='home'?label('',tick(P,'route_goes_on'),' but carries on if it is on its route'):null),
+      h('p',{className:'small'},(P.flies=='sticks'?'The pilot flies a square by hand. ':'')+'The sticks have a radio of their own: spoil it in the steps below.'+(P.receiver=='holds'?' With this receiver the drone cannot notice that the signal is gone.':''))]:[]))}
 function setupForm(){const R=T.rule,D=T.drone,again=()=>{draw();changed()},form=$('setup'),all=SETUP.tests,person=T.operator=='mini_gcs';
   const pick=choice([['','Choose a test…'],...all.map((t,i)=>[i,(t.own?'Mine: ':'')+t.test.title])],'',v=>{if(v!=='')choose(all[v].test)});
   form.replaceChildren(row(h('h2',{style:'margin:0'},'Set up a test'),pick,h('button',{type:'button',className:'small',onclick:surprise},'Surprise me')),
-    row(label('Name',h('input',{className:'wide',value:T.title,maxLength:80,oninput:e=>T.title=e.target.value})),label('The drone begins',choice([['air','in the air, on its route'],['ground','waiting on the ground']],T.start,v=>{T.start=v;changed()})),
-      SETUP.mini_gcs||person?label('The operator is',choice([['bench','this program'],['mini_gcs','you, with Mini GCS']],T.operator||'bench',v=>{T.operator=v;if(v=='mini_gcs'){T.orders=[];R.order_s=R.order_up_s=R.confirm_s=null}again()})):null,
+    row(label('Name',h('input',{className:'wide',value:T.title,maxLength:80,oninput:e=>T.title=e.target.value})),label('The drone begins',choice([['air','in the air, on its route'],['ground','waiting on the ground']],T.start,v=>{T.start=v;if(v=='ground'&&T.pilot){T.pilot.flies='route';R.old_sticks_s=null}again()})),
+      SETUP.mini_gcs||person?label('The operator is',choice([['bench','this program'],['mini_gcs','you, with Mini GCS']],T.operator||'bench',v=>{T.operator=v;if(v=='mini_gcs'){if(T.pilot)T.pilot.flies='route';R.old_sticks_s=null;T.orders=[];R.order_s=R.order_up_s=R.confirm_s=null}again()})):null,
       label('Total time',time(T,'total','as long as the steps'))),
+    pilotForm(again),
     h('fieldset',{},h('legend',{},'Radio link'),h('p',{className:'small'},'Steps follow one another. If the total time is longer, they start again from step 1. The longest test is 7 days.'),...T.steps.map(stepForm),
       h('button',{type:'button',className:'small',onclick:()=>{T.steps.push({seconds:60,to_drone:{...PERFECT},to_operator:{...PERFECT},linked:true});T.total=null;again()}},'Add a step'),
       h('div',{id:'preview',style:'margin-top:12px'})),
@@ -200,6 +214,7 @@ function setupForm(){const R=T.rule,D=T.drone,again=()=>{draw();changed()},form=
         ...(R.home=='within'?[time(R,'home_s'),...(T.steps.length>1?[label('after the start of step',number(R,'from_step',{min:1}))]:[])]:[])),
       person?null:row(label('Every order must work within',time(R,'order_s','not judged')),label('or within this much working link',time(R,'order_up_s','not judged'))),
       row(person?null:label('and be confirmed within',time(R,'confirm_s','not judged')),label('Must land within, metres from home',number(R,'land_m',{empty:'not judged'}))),
+      T.pilot?.flies=='sticks'?row(label('Must not fly on stick positions older than',time(R,'old_sticks_s','not judged'))):'',
       h('p',{className:'small'},'"Working link" counts only the time the drone could hear the operator, so it stays fair when the link is random.')),
     h('fieldset',{},h('legend',{},'Randomness'),row(label('',h('input',{type:'checkbox',checked:T.seed=='new',onchange:e=>{T.seed=e.target.checked?'new':1;again()}}),' different every time'),
       T.seed=='new'?null:label('Seed (the same number repeats the same link)',number(T,'seed')),label('',tick(T,'stop_when_landed'),' end the test when the drone has landed'))),
@@ -208,9 +223,10 @@ function setupForm(){const R=T.rule,D=T.drone,again=()=>{draw();changed()},form=
 let asked=0;
 async function preview(){const me=++asked,p=await post('/preview',clear());if(me!=asked||!$('preview'))return;$('error').textContent=p.error||'';$('start').disabled=!!p.error||!online||running();
   const box=$('preview');box.replaceChildren();if(p.error)return;
-  const s=el('svg',{viewBox:'0 0 400 10',preserveAspectRatio:'none',role:'img','aria-label':'How the link will come and go during the test'});
-  p.columns.forEach((u,i)=>{s.append(el('rect',{x:i,y:0,width:1.05,height:10,fill:css.down}));if(u)s.append(el('rect',{x:i,y:0,width:1.05,height:10,fill:css.drone,opacity:u}))});
-  box.append(h('p',{className:'small'},`Preview, 0 to ${p.total}. Blue: link up, grey: down.`),s,h('p',{},h('b',{},`Average quality: ${p.name}, ${Math.round(p.quality*100)}%. `),`Longest silence about ${p.longest}. ${p.rule}`,T.seed=='new'?' This is only an example: every flight will differ.':''))}
+  const strip=(columns,name)=>{const s=el('svg',{viewBox:'0 0 400 10',preserveAspectRatio:'none',role:'img','aria-label':`How the ${name} will come and go during the test`});
+  columns.forEach((u,i)=>{s.append(el('rect',{x:i,y:0,width:1.05,height:10,fill:css.down}));if(u)s.append(el('rect',{x:i,y:0,width:1.05,height:10,fill:css.drone,opacity:u}))});return s};
+  box.append(h('p',{className:'small'},`Preview, 0 to ${p.total}. Blue: link up, grey: down.`),strip(p.columns,'link'),h('p',{},h('b',{},`Average quality: ${p.name}, ${Math.round(p.quality*100)}%. `),`Longest silence about ${p.longest}. ${p.rule}`,T.seed=='new'?' This is only an example: every flight will differ.':''));
+  if(p.sticks)box.append(h('p',{className:'small',style:'margin-top:8px'},"Pilot's sticks"),strip(p.sticks.columns,'stick link'),h('p',{},`Connected ${Math.round(p.sticks.quality*100)}% of the time, longest silence about ${p.sticks.longest}.`))}
 function surprise(){const pick=a=>a[Math.floor(Math.random()*a.length)],names=Object.keys(SETUP.qualities).slice(0,-1),n=pick(names),minutes=pick([5,10,20,30]);
   const w={...PERFECT,quality:SETUP.qualities[n],swing:pick([30,60,120,300]),loss:pick([0,.1,.2,.3]),delay:pick([0,.5,1,2])};
   choose({title:'Surprise: '+n+' link',start:'air',total:null,steps:[{seconds:minutes*60,to_drone:w,to_operator:copy(w)}],orders:[{at:20,what:'goto',repeat:true,every:pick([60,120]),north:null,east:null}],
@@ -218,8 +234,8 @@ function surprise(){const pick=a=>a[Math.floor(Math.random()*a.length)],names=Ob
 async function save(){const r=await post('/save',clear());$('error').textContent=r.error||'';if(r.error)return;
   SETUP.tests=SETUP.tests.filter(t=>!(t.own&&t.key==r.ok)).concat({key:r.ok,own:true,test:clear()});draw();$('saved').textContent='Saved as my_tests/'+r.ok+'.json'}
 if(!tape){draw=setupForm;$('setup').hidden=false;$('setup').onsubmit=async e=>{e.preventDefault();$('start').disabled=true;const r=await post('/start',clear());if(r.error)$('error').textContent=r.error;scrollTo(0,0)};
-  const hand={way:{...PERFECT,quality:.3}},drawHand=()=>$('handway').replaceChildren(wayForm(hand.way,drawHand));drawHand();
-  $('hand').onsubmit=async e=>{e.preventDefault();const r=await post('/link',{to_drone:hand.way});$('handnote').textContent=r.error||(r.ok?'Done. This flight has no pass or fail now.':'You can change the link once the test has begun.')}}
+  const hand={what:'to_drone',way:{...PERFECT,quality:.3}};drawHand=()=>{const p=f.test?.pilot;if(!p)hand.what='to_drone';$('handway').replaceChildren(p?row(label('Change',choice([['to_drone',"the operator's data link"],['sticks',"the pilot's sticks"]],hand.what,v=>hand.what=v))):'',wayForm(hand.way,drawHand))};drawHand();
+  $('hand').onsubmit=async e=>{e.preventDefault();const r=await post('/link',{[hand.what]:hand.way});$('handnote').textContent=r.error||(r.ok?'Done. This flight has no pass or fail now.':'You can change the link once the test has begun.')}}
 
 /* --- map --- */
 let path,ghost,plane,gap,mark,view=null;
@@ -246,7 +262,7 @@ function drawMap(){const pts=[[0,0],...(route().length?route():[[150,150],[-150,
 
 /* --- chart --- */
 const L=84,R=1066,Y0=24,B=170;let drawn=0,scale=null;
-function allBands(until){const l=f.link;return l&&until>l.t?[...f.bands,{t:l.t,long:until-l.t,up:(until-l.t)*l.up,good:(until-l.t)*l.up*(1-l.loss)}]:f.bands}
+function allBands(until,l=f.link,bands=f.bands){return l&&until>l.t?[...bands,{t:l.t,long:until-l.t,up:(until-l.t)*l.up,good:(until-l.t)*l.up*(1-l.loss)}]:bands}
 function shares(bands,a,b,n){const out=[];let i=0;for(let c=0;c<n;c++){const p=a+(b-a)*c/n,q=a+(b-a)*(c+1)/n;let up=0,sec=0;
   while(i<bands.length&&bands[i].t+bands[i].long<=p)i++;
   for(let j=i;j<bands.length&&bands[j].t<q;j++){const x=bands[j],part=Math.min(q,x.t+x.long)-Math.max(p,x.t);if(part>0){sec+=part;up+=part*x.up/x.long}}out.push(sec?up/sec:null)}return out}
@@ -257,8 +273,10 @@ function drawPlot(){const s=$('plot');let air=f.drone.findIndex(p=>p.alt>1);if(f
   const step=[50,100,200,500].find(v=>top/v<=5)||1000;for(let d=0;d<=top;d+=step)s.append(el('line',{class:'grid',x1:L,x2:R,y1:y(d),y2:y(d)}),el('text',{class:'axis',x:L-8,y:y(d)+4,'text-anchor':'end'},d+' m'));
   const ts=[10,20,30,60,120,300,600,1800,3600,7200,21600,43200].find(v=>(b-a)/v<=9)||86400;if(f.spoiled!=null)for(let t=Math.ceil((a-zero)/ts)*ts;zero+t<=b;t+=ts)s.append(el('text',{class:'axis',x:x(zero+t),y:262,'text-anchor':'middle'},length(t)));
   s.append(el('text',{class:'axis',x:L-8,y:204,'text-anchor':'end'},'Link'),el('text',{class:'axis',x:L-8,y:234,'text-anchor':'end'},'Heartbeats'));
-  const n=Math.max(1,Math.round(x(last)-L)),up=shares(allBands(last),a,last,n).map(u=>u==null?1:Math.round(u*5)/5);
-  for(let i=0,j;i<n;i=j){for(j=i+1;j<n&&up[j]==up[i];)j++;s.append(el('rect',{x:L+i,y:194,width:j-i,height:12,fill:css.down}));if(up[i])s.append(el('rect',{x:L+i,y:194,width:j-i,height:12,fill:css.drone,opacity:up[i]}))}
+  const n=Math.max(1,Math.round(x(last)-L));
+  if(f.test?.pilot)s.append(el('text',{class:'axis',x:L-8,y:188,'text-anchor':'end'},'Sticks'));
+  [[194,allBands(last)],...(f.test?.pilot?[[178,allBands(last,f.stick,f.stickBands)]]:[])].forEach(([top,bands])=>{const up=shares(bands,a,last,n).map(u=>u==null?1:Math.round(u*5)/5);
+  for(let i=0,j;i<n;i=j){for(j=i+1;j<n&&up[j]==up[i];)j++;s.append(el('rect',{x:L+i,y:top,width:j-i,height:12,fill:css.down}));if(up[i])s.append(el('rect',{x:L+i,y:top,width:j-i,height:12,fill:css.drone,opacity:up[i]}))}});
   const shown=f.beats.filter(q=>q.t>=a),grouped=shown.length>150||shown.some(q=>q.sent>1);
   shown.forEach((q,i)=>{const c=x(q.t);if(grouped){const w=Math.max(.8,x(shown[i+1]?.t??last)-c),o={x:c,y:224,width:w,height:12};s.append(el('rect',{...o,fill:css.bad}),el('rect',{...o,fill:css.drone,opacity:1-q.lost/q.sent}))}
     else s.append(q.lost?el('path',{d:`M${c-3} 227l6 6m0 -6l-6 6`,stroke:css.bad,'stroke-width':2}):el('circle',{cx:c,cy:230,r:3.5,fill:css.drone}))});
@@ -272,18 +290,19 @@ $('chart').onmousemove=e=>{if(!scale)return;const box=$('plot').getBoundingClien
 $('chart').onmouseleave=()=>$('tip').hidden=true;
 
 /* --- words and numbers --- */
-const DOING={AUTO:'Flying the route',RTL:'Going home',LAND:'Landing',GUIDED:'Flying to the new target'};
+const DOING={AUTO:'Flying the route',RTL:'Going home',LAND:'Landing',GUIDED:'Flying to the new target',LOITER:'Flown by the pilot'};
 const doing=()=>!f.armed?(f.landed?'Landed, motors off':'On the ground, motors off'):DOING[f.mode]||f.mode;
-const linkText=()=>{const l=f.link;return !l?'–':!l.up?'down':l.loss||l.delay?['up',l.loss?`${Math.round(l.loss*100)}% lost`:'',l.delay?`${length(l.delay)} late`:''].filter(Boolean).join(', '):'up'};
+const linkText=(l=f.link)=>{return !l?'–':!l.up?'down':l.loss||l.delay?['up',l.loss?`${Math.round(l.loss*100)}% lost`:'',l.delay?`${length(l.delay)} late`:''].filter(Boolean).join(', '):'up'};
 function headline(){const head=(text,sub,cls)=>{if($('headline').textContent!=text)$('headline').textContent=text;$('sub').textContent=sub;$('now').className='now '+(cls||'')};
   const r=f.result;
   if(!online)return head('Not connected','The program is not running. Start it again with: .venv/bin/python -m badlink.live','bad');
   if(!f.test)return head('Set up a test and press Start','The drone needs about a minute to start up and take off.');
   if(r)return head({PASS:'✓ Pass: the drone kept to the rule',FAIL:'✕ Fail: the drone broke the rule',ERROR:'The test could not finish',STOPPED:'Flight stopped',OBSERVED:'Flight finished, no pass or fail'}[r.status],f.test.title,{PASS:'good',FAIL:'bad',ERROR:'bad'}[r.status]);
   if(f.spoiled==null)return head(tape?'Flying the route. The link is still perfect':f.phase,'Next: '+f.test.title);
-  head(doing()+'. Link: '+linkText(),`${length(Math.floor(clock()-f.spoiled))} of ${length(f.test.total)}${f.test.steps.length>1&&f.step!=null&&!f.hand?', step '+(f.step+1):''}. ${f.rule}`,f.link&&!f.link.up?'bad':'good')}
+  const both=!!f.test.pilot,down=f.link&&!f.link.up||both&&f.stick&&!f.stick.up;
+  head(doing()+(both?'. Sticks: '+linkText(f.stick)+'. Data link: ':'. Link: ')+linkText(),`${length(Math.floor(clock()-f.spoiled))} of ${length(f.test.total)}${f.test.steps.length>1&&f.step!=null&&!f.hand?', step '+(f.step+1):''}. ${f.rule}`,down?'bad':'good')}
 function slow(){headline();if(!tape){$('stop').hidden=!running();if(!running())$('stop').disabled=false;$('hand').hidden=!running()||f.spoiled==null;$('gcs').hidden=!running()||!f.url;if(f.url)$('gcslink').href=f.url;if($('start'))$('start').disabled=!online||!!running()||!!$('error').textContent}
-  const p=f.drone.at(-1);$('mode').textContent=p?doing():'–';$('linknow').textContent=linkText();
+  const p=f.drone.at(-1);$('mode').textContent=p?doing():'–';$('linknow').textContent=linkText();$('sticksnow').textContent=linkText(f.stick);$('sticksnow').hidden=$('stickslabel').hidden=$('g3').hidden=!(f.test||T)?.pilot;
   $('dist').textContent=p?Math.round(p.d)+' m':'–';$('alt').textContent=p?Math.round(Math.max(0,p.alt))+' m':'–';
   if(performance.now()-drawn>(f.drone.length>1500?1000:200)||f.result&&drawn!=1/0){drawn=f.result?1/0:performance.now();drawMap();drawPlot();
     const bands=f.spoiled==null?[]:allBands(clock()).filter(b=>b.t>=f.spoiled-.01),sum=k=>bands.reduce((n,b)=>n+b[k],0),all=sum('long');$('avg').textContent=all?`${quality(sum('good')/all)}, ${Math.round(sum('good')/all*100)}%`:'–'}}
@@ -295,10 +314,13 @@ function gauges(){const D=(f.test||T||{}).drone;if(!D)return;const on=f.test&&f.
     let n=0,prev=-Infinity;f.arrived.forEach(q=>{if(q>t-D.window&&q-prev>=SETUP.spacing){n++;prev=q}});
     $('heard').textContent=`${n} of about ${D.window}`;$('bar2').firstChild.style.width=Math.min(100,n/D.window*100)+'%';$('bar2').classList.toggle('alarm',n<D.min_heard&&f.spoiled!=null);
     const p=f.drone.at(-1),s=f.screen;$('age').textContent=!p||!s?'–':length(Math.max(0,p.clock+(t-p.t)-s.clock))+' old'}
+  const P=(f.test||T).pilot;if(P){const quiet=f.test&&f.signal&&!f.signal.ok&&!f.result?Math.max(0,t-f.signal.t):0,works=P.receiver=='silent'&&P.reaction=='home',on=f.test?.pilot&&!f.result;
+    $('nosticks').textContent=on?length(quiet):'–';$('bar3').firstChild.style.width=Math.min(100,quiet/P.timeout*100)+'%';$('bar3').classList.toggle('alarm',quiet>=P.timeout);$('g3').style.opacity=works?1:.45;
+    $('note3').textContent=P.reaction!='home'?'Switched off for this flight.':P.receiver=='holds'?'This receiver repeats the last sticks, so the drone never notices the silence.':`Goes home after ${length(P.timeout)} without sticks. Any packet restarts it.`+(P.route_goes_on?' On its route it carries on instead.':'')}
   $('bar2').lastChild.style.left=D.min_heard/D.window*100+'%';
   $('g1').style.opacity=D.timer?1:.45;$('g2').style.opacity=D.link_check?1:.45;
-  $('note1').textContent=D.timer?`Goes home after ${length(D.timeout)} of silence. Any heartbeat restarts it.`:'Switched off for this flight.';
-  $('note2').textContent=D.link_check?`Goes home below ${D.min_heard} heartbeats in the last ${D.window} s (the mark on the bar).`:'Switched off for this flight.'}
+  $('note1').textContent=D.timer?P?.flies=='sticks'?'Waits while the pilot flies by hand: ArduPilot trusts the pilot then.':`Goes home after ${length(D.timeout)} of silence. Any heartbeat restarts it.`:'Switched off for this flight.';
+  $('note2').textContent=D.link_check&&P?.flies=='sticks'?'Waits while the pilot flies by hand.':D.link_check?`Goes home below ${D.min_heard} heartbeats in the last ${D.window} s (the mark on the bar).`:'Switched off for this flight.'}
 
 /* --- moving messages --- */
 function strip(){const g=$('dots'),t=clock(),bad=f.spoiled!=null&&!f.result,l=f.link;g.replaceChildren();

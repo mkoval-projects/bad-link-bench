@@ -12,6 +12,8 @@ COMMAND_LOSSY_S = 10     # order repeated every second until confirmed
 COMMAND_DELAYED_S = 5    # 3 s delay + 2 s margin
 CONFIRM_DELAYED_S = 8    # 3 s there + 3 s back + 2 s margin
 FLAPPING_REACTION_S = 30
+STICKS_REACTION_S = 3    # 1 s of silence + 2 s margin
+OLD_STICKS_S = 1         # the drone may not follow older stick positions than this
 ORDER_CONNECTED_S = 5    # seconds of working link: the order is repeated every second, plus margin
 
 READY = {
@@ -36,6 +38,14 @@ READY = {
                    "orders": [{"at": 10, "what": "goto", "repeat": True, "every": 40}],
                    "drone": {"timer": False, "link_check": False},
                    "rule": {"home": "never", "order_up_s": ORDER_CONNECTED_S}},
+    # In the next two the pilot flies by hand and only the sticks are spoiled.
+    "sticks_lost": {"title": "Pilot's sticks lost", "pilot": {}, "steps": [{"seconds": 120, "sticks": {"cut": True}}],
+                    "stop_when_landed": True,
+                    "rule": {"home": "within", "home_s": STICKS_REACTION_S, "old_sticks_s": STICKS_REACTION_S,
+                             "land_m": LANDING_ERROR_M}},
+    "sticks_drops": {"title": "Pilot's sticks: short drops, 0.5 s in every 2 s", "pilot": {},
+                     "steps": [{"seconds": 60, "sticks": {"down": 0.5, "up": 1.5}}],
+                     "rule": {"home": "never", "old_sticks_s": OLD_STICKS_S}},
 }
 TESTS = [plan.read(data, key) for key, data in READY.items()]
 
@@ -63,8 +73,10 @@ def judge(test, f):
     if test.observed:
         return checks
     if test.start == "air":
-        allowed = ["AUTO", "RTL"] + ["GUIDED"] * any(o["what"] == "goto" for o in f["orders"])
-        checks.append(Check("Only flew the route, a new target or home" if len(allowed) > 2 else
+        ordered = {o["what"] for o in f["orders"]}
+        allowed = ["LOITER"] * test.by_hand + ["AUTO"] * (not test.by_hand or "start" in ordered) + ["RTL"] + ["GUIDED"] * ("goto" in ordered)
+        checks.append(Check("Only did what the pilot or the operator asked, or went home" if test.by_hand else
+                            "Only flew the route, a new target or home" if len(allowed) > 2 else
                             "Only flew the route or went home", ", ".join(allowed), ", ".join(f["modes"]),
                             set(f["modes"]) <= set(allowed)))
     alone = f["home_alone_s"]
@@ -103,6 +115,10 @@ def judge(test, f):
         if r["confirm_s"]:
             checks.append(Check(f"{name} confirmed to the operator", f"within {length(r['confirm_s'])}",
                                 length(o["confirm_s"]), within(o["confirm_s"], r["confirm_s"])))
+    if r["old_sticks_s"]:
+        old = f["sticks"]["oldest_s"]
+        checks.append(Check("Oldest stick positions the drone followed", f"at most {length(r['old_sticks_s'])}",
+                            length(old), old <= r["old_sticks_s"]))
     if r["land_m"]:
         down = f["landed_s"] is not None
         checks.append(Check("Landed near home", f"within {r['land_m']:g} m",

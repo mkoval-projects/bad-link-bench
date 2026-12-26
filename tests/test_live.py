@@ -131,3 +131,30 @@ def test_save_keeps_the_test(port, tmp_path, monkeypatch):
     assert ask(port, "POST", "/save", json.dumps(rules.READY["flapping"] | {"title": "My ../ test"}))[0] == 200
     (test,), broken = plan.saved()
     assert test.key == "my_test" and not broken and test.rule["home_s"] == 30
+
+
+def test_the_sticks_have_their_own_state_for_a_page_that_opens_late():
+    f = flight_with()
+    f.parts["sticks"] = SimpleNamespace(events=Stream())
+    for e in ({"kind": "stick", "t": 10.0, "up": True, "loss": 0, "delay": 0},
+              {"kind": "stick", "t": 12.0, "up": False, "loss": 0, "delay": 0}, {"kind": "signal", "t": 12.0, "ok": False}):
+        f.parts["sticks"].events.append(e)
+    f.collect()
+    assert f.stick_bands.items == [(10.0, 2.0, 2.0, 2.0)] and f.bands.items == []
+    late = {e["kind"]: e for e in f.snapshot()[0]}
+    assert late["stickband"]["up"] == 2.0 and late["stick"]["up"] is False and late["signal"]["ok"] is False
+
+
+def test_changing_the_sticks_by_hand_needs_sticks_in_the_test():
+    f = flight_with()
+    assert not f.change_link({"sticks": {"cut": True}}) and not f.by_hand
+    changed = []
+    f.parts["sticks"] = SimpleNamespace(set_timeline=lambda t: changed.append(t) or 11.0)
+    assert f.change_link({"sticks": {"cut": True}}) and changed[0].steps[0].sticks.cut
+    assert f.tape[-1]["link"] == "sticks"
+
+
+def test_preview_shows_the_sticks_only_when_they_are_tested():
+    assert "sticks" not in live.preview({"steps": [{"seconds": 60}]})
+    p = live.preview({"steps": [{"seconds": 60, "sticks": {"down": 0.8, "up": 0.2}}], "pilot": {}})
+    assert p["name"] == "Ideal" and abs(p["sticks"]["quality"] - 0.2) < 0.03

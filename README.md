@@ -4,7 +4,8 @@
 
 What does a drone do when its radio link goes bad? This tool flies a simulated
 drone, spoils the link between the drone and its operator, and checks the
-reaction against safety rules written in advance.
+reaction against safety rules written in advance. The pilot's remote control has a
+radio of its own, which can be spoiled separately.
 
 ```
 control station  <->  bad link (this project)  <->  simulated drone (ArduPilot)
@@ -70,7 +71,8 @@ Start and watch:
 
 - messages travelling between the operator and the drone, and where they get lost
 - the real drone on a map, next to where the operator *thinks* it is
-- how close the built-in timer and the smarter check are to sending it home
+- how close the radio failsafe, the built-in timer and the smarter check are to
+  sending it home
 
 ![Replay page: the drone goes home on a flapping link](docs/live.png)
 
@@ -80,7 +82,8 @@ fail, because it no longer follows a plan.
 Take-off needs about a minute. The page runs the same flight code as the tests.
 The only difference is that the operator also asks for the drone's position, twice
 a second. The two gauges are worked out from the messages that reached the drone,
-not read from the drone itself.
+not read from the drone itself. The radio failsafe's gauge is worked out from the
+stick packets in the same way.
 
 The same page can replay recorded flights without a simulator, for example on
 GitHub Pages. To record the flights again into `docs/`:
@@ -130,13 +133,16 @@ What we saw, one flight each, with Mini GCS commit 6322476:
 ## Set up your own test
 
 Everything on the setup form can also be written in a JSON file in `my_tests/`.
-Two examples are there.
+Examples are there.
 
 - **Link**, in steps that follow one another and repeat, for each direction:
   cut, always up, regular (down, then up) or random, with message loss and delay.
 - **Random link**: you choose the average quality and how often conditions change.
   Conditions differ from one spell to the next, so there can be hours of near
   silence and then a good hour. The average stays within 3 points of your choice.
+- **Pilot's sticks**: not tested, a backup while the drone flies its route, or
+  flying the drone by hand. Each step can spoil them on their own. See
+  [The pilot's sticks](#the-pilots-sticks).
 - **Orders**: start, return home, or fly to a new target, once or again and again.
 - **Drone**: the timer, the smarter check and their limits. Switch both off for a
   drone that should finish its job alone.
@@ -160,7 +166,9 @@ for the whole flight.
 
 A test may last up to 7 days, in real time. Memory and disk use stay bounded, and
 the computer is kept awake. If it sleeps anyway, the test says so and fails.
-A full 7 days has not been flown in real time yet.
+A full 7 days has not been flown in real time yet. A sped-up check (about 50 times,
+for endurance only) got through 7 simulated days twice, on the ground and in the
+air, without a crash. Memory levelled off at about 90 MB.
 
 There is no fast-forward. At 5 times the speed the 50% loss test once gave a very
 different answer (the order worked after 14.3 s instead of 1.0 s), and at 100 times
@@ -176,9 +184,36 @@ the tests failed, because the simulator could not keep up.
 | Flapping | 3 s down, 1 s up, repeated | Returns home within 30 s |
 | Silence, then a new target | Cut for 45 s, then clean | Flies on alone; the new target works within 5 s of working link |
 | Random, bad | Comes and goes, connected 30% of the time | Flies on alone; each new target works within 5 s of working link |
+| Sticks lost | The pilot flies by hand and the stick signal is cut; the data link stays clean | Starts returning within 3 s, lands within 5 m of home |
+| Sticks, short drops | 0.5 s down, 1.5 s up, repeated | No false alarm; never follows sticks older than 1 s |
 
 The limits are in `badlink/rules.py`. They are this project's own judgement,
 not an industry standard.
+
+## The pilot's sticks
+
+Many drones have two separate radios: one for data (routes, orders, position) and
+one for the pilot's remote control. ArduPilot guards them with two separate
+failsafes. Here the program plays the pilot, flies a square by hand and sends the
+sticks 50 times a second through a second bad link.
+
+You choose what the receiver does when the signal is gone: go silent, or keep
+repeating the last sticks. Real receivers can be set up either way.
+
+What we saw, one flight each, with a 1 s radio failsafe:
+
+| Case | What the drone did |
+|---|---|
+| Sticks cut | Went home after 1.1 s |
+| 0.5 s down, 1.5 s up | Kept flying, no false alarm |
+| **0.8 s down, 0.2 s up** | **Never went home.** The sticks were connected 20% of the time, but every packet restarts the 1 s timer |
+| **Sticks cut, receiver repeats the last ones** | **Never noticed.** It flew on with the last sticks and was 403 m from home after 60 s |
+| Data link cut, sticks fine | Kept flying: with `FS_OPTIONS` 16 ArduPilot trusts the pilot |
+| Both cut | Went home after 1.1 s |
+
+The two cases in bold are in `my_tests/` and fail on purpose. The smarter check
+does not help there: it counts the operator's heartbeats, not stick packets, and
+works only on a route or a guided flight.
 
 ## Smarter link check
 
@@ -242,6 +277,7 @@ This is how the ArduPilot setting is designed to work, not an ArduPilot bug.
 | File | Job |
 |---|---|
 | `badlink/link.py` | The bad link |
+| `badlink/sticks.py` | The pilot and the bad link for the sticks |
 | `badlink/drone.py` | Starts the simulator; control station and observer |
 | `onboard/link_check.lua` | The smarter link check, runs on the drone |
 | `badlink/plan.py` | Reads and checks a test |
@@ -267,7 +303,10 @@ This is how the ArduPilot setting is designed to work, not an ArduPilot bug.
   link, such as 2 s down and 2 s up, delivers about half the heartbeats and is
   not caught.
 - The check assumes the operator sends one heartbeat per second.
-- Only the operator link is tested. The simulated remote control stays connected.
+- The sticks are spoiled as whole packets, 50 a second. No real protocol, such as
+  ELRS or Crossfire, is imitated. The simulator repeats the last sticks by itself, so a
+  silent receiver is imitated with its `SIM_RC_FAIL` setting.
+- Flying by hand works only with a start in the air, and not together with Mini GCS.
 
 ## Rebuild the simulator
 

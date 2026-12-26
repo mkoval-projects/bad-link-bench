@@ -22,6 +22,7 @@ from pymavlink.dialects.v20 import ardupilotmega as mavlink  # noqa: E402
 
 UP = "to_drone"
 DOWN = "to_operator"
+STICKS = "sticks"          # the pilot's remote control, a radio of its own; see sticks.py
 
 
 @dataclass(frozen=True)
@@ -113,6 +114,7 @@ class Step:
     seconds: float = float("inf")
     to_drone: Way = field(default_factory=Way)
     to_operator: Way = field(default_factory=Way)
+    sticks: Way = field(default_factory=Way)
 
 
 class Timeline:
@@ -144,12 +146,12 @@ class Decider:
 
     def __init__(self, timeline, direction, seed):
         self.timeline, self.direction = timeline, direction
-        self.random = random.Random(seed + (1000 if direction == DOWN else 0))
-        self.seed = seed
+        self.random = random.Random(seed + {UP: 0, DOWN: 1000, STICKS: 2000}[direction])
+        self.seed = f"{seed}/sticks" if direction == STICKS else seed
 
     def state(self, t):
-        """(is the link up, loss, delay) at time t. Both directions share the
-        seed, so with the same settings they come and go together, as one radio."""
+        """(is the link up, loss, delay) at time t. Both directions of the
+        data link share the seed, so with the same settings they come and go together, as one radio."""
         i, local, step, cycle = self.timeline.at(t)
         return getattr(step, self.direction).state(local, step.seconds, f"{self.seed}/{i}/{cycle}")
 

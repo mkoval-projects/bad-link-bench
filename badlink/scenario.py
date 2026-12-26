@@ -11,6 +11,7 @@ from . import clock, mini_gcs, plan, rules
 from .drone import M, PREARM_OK, Observer, Simulator, Station, link_check_script
 from .link import BadLink, Timeline
 from .recorder import Recorder
+from .sticks import StickLink
 
 SPOIL_AT_M = 100        # tests in the air begin this far from home
 MISSION = [(400, 0), (400, 400), (0, 400), (0, 800), (400, 800)]
@@ -46,7 +47,7 @@ class Watcher:
         """What the flight is doing now, in plain words."""
 
     def started(self, **parts):
-        """The drone answers. parts: link, station, observer."""
+        """The drone answers. parts: link, station, observer, sticks (or None)."""
 
     def operator_ready(self, url):
         """A person flies this one: here is their control station."""
@@ -104,6 +105,8 @@ def _fly(result, folder, instance, parts, watcher, speed):
     test = result.test
     parts.append(StayAwake())
     watcher.phase("Starting the simulated drone")
+    if test.pilot and speed != 1:
+        raise ValueError("the pilot's sticks only work at real speed")
     d = test.drone
     script = link_check_script(d["window"], d["min_heard"]) if d["link_check"] else None
     sim = Simulator(folder, instance, result.params, script)
@@ -122,6 +125,9 @@ def _fly(result, folder, instance, parts, watcher, speed):
         parts.append(station)
     observer = Observer(sim.observer_port)
     parts.append(observer)
+    sticks = StickLink(instance, observer, test.seed, test.pilot["receiver"]) if test.pilot else None
+    if sticks:
+        parts.append(sticks)
 
     def healthy():
         if watcher.stopped:
@@ -129,6 +135,8 @@ def _fly(result, folder, instance, parts, watcher, speed):
         sim.check_alive()
         if link.error:
             raise RuntimeError(f"link failed: {link.error}")
+        if sticks and sticks.error:
+            raise RuntimeError(f"stick link failed: {sticks.error}")
         if person:
             gcs.check_alive()
         for client in (observer,) if person else (station, observer):
@@ -141,7 +149,7 @@ def _fly(result, folder, instance, parts, watcher, speed):
     observer.start_streams()
     if any(o.what == "goto" for o in test.orders):
         observer.stream(M.MAVLINK_MSG_ID_POSITION_TARGET_GLOBAL_INT, 2)
-    watcher.started(link=link, station=station, observer=observer)
+    watcher.started(link=link, station=station, observer=observer, sticks=sticks)
     for name, value in result.params.items():
         actual = asker.read_param(name)
         if abs(actual - value) > 1e-4 * max(1, abs(value)):
@@ -153,9 +161,11 @@ def _fly(result, folder, instance, parts, watcher, speed):
     if person:
         _wait_for_person(test, observer, watcher, healthy)
     else:
-        _prepare(test, station, observer, watcher, healthy, speed)
+        _prepare(test, station, observer, watcher, healthy, speed, sticks)
     start = link.set_timeline(test.timeline)
-    recorder = Recorder(link, station, observer, folder, sim.process.pid, start, test.orders)
+    if sticks:
+        sticks.set_timeline(test.timeline, start)
+    recorder = Recorder(link, station, observer, folder, sim.process.pid, start, test.orders, sticks)
     parts.append(recorder)
     watcher.spoiled(start)
 
@@ -210,7 +220,7 @@ def _wait_for_person(test, observer, watcher, healthy):
         clock.sleep(0.1)
 
 
-def _prepare(test, station, observer, watcher, healthy, speed):
+def _prepare(test, station, observer, watcher, healthy, speed, sticks=None):
     """Our own station uploads the route and starts the drone."""
     watcher.phase("Sending the route to the drone")
     station.upload_mission(MISSION, ALTITUDE_M)
@@ -229,6 +239,16 @@ def _prepare(test, station, observer, watcher, healthy, speed):
             if clock.now() > end:
                 raise RuntimeError(f"setup failed: the drone did not get {SPOIL_AT_M} m away")
             clock.sleep(0.1)
+        if test.by_hand:
+            ready = ("LOITER", True)
+            watcher.phase("The pilot takes over and flies a square by hand")
+            sticks.take_over()
+            end = clock.now() + 10
+            while observer.mode() != ready:
+                healthy()
+                if clock.now() > end:
+                    raise RuntimeError("setup failed: the pilot could not take over")
+                clock.sleep(0.1)
 
     if speed != 1:
         observer.set_speed(speed)

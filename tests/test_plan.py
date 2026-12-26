@@ -34,6 +34,9 @@ def test_a_week_is_allowed_but_not_more():
     ({"steps": [STEP], "total": WEEK, "orders": [{"every": 5}]}, "more than 2000"),
     ({"steps": [STEP], "rule": {"home": "within"}}, "how many seconds"),
     ({"steps": [STEP], "rule": {"order_s": 5}}, "gives none"),
+    ({"steps": [STEP | {"sticks": {"cut": True}}]}, "not part of the test"),
+    ({"steps": [STEP], "pilot": {}, "start": "ground"}, "flying by hand"),
+    ({"steps": [STEP], "pilot": {"flies": "route"}, "rule": {"old_sticks_s": 1}}, "does not fly by hand"),
     ({"steps": [STEP], "drone": {"min_heard": 30}}, "more than one heartbeat"),
 ])
 def test_mistakes_are_explained(data, words):
@@ -68,3 +71,9 @@ def test_the_default_settings_are_those_of_the_onboard_check():
 @pytest.mark.parametrize("s, text", [(None, "never"), (5, "5 s"), (17.62, "17.6 s"), (3600, "1:00:00"), (WEEK, "7 d 0:00:00")])
 def test_length_is_readable(s, text):
     assert plan.length(s) == text
+
+
+def test_drone_settings_for_the_sticks():
+    assert "FS_THR_ENABLE" not in plan.read({"steps": [STEP]}).params       # not part of the test: nothing changes
+    p = plan.read({"steps": [STEP], "pilot": {"flies": "route", "reaction": "none", "route_goes_on": True}}).params
+    assert (p["FS_THR_ENABLE"], p["RC_FS_TIMEOUT"], p["FS_OPTIONS"]) == (0, 1, 17)

@@ -20,17 +20,38 @@ def cause(r):
         return f"the smarter check heard only {text.split()[2].replace('/', ' of ')} heartbeats"
     if text.startswith("GCS Failsafe"):
         return f"the built-in timer heard nothing for {length(r.params['FS_GCS_TIMEOUT'])}"
+    if text.startswith("Radio Failsafe"):
+        return f"it had no stick signal for {length(r.params['RC_FS_TIMEOUT'])}"
     return text
 
 
 def quality(r):
     link = r.facts["link"]
     if link["quality"] >= 0.995:
-        return "Average link to the drone: Ideal, nothing was lost."
-    text = f"Average link to the drone: {quality_name(link['quality'])}, {link['quality']:.0%} of the messages could get through"
+        return "Average data link to the drone: Ideal, nothing was lost."
+    text = f"Average data link to the drone: {quality_name(link['quality'])}, {link['quality']:.0%} of the messages could get through"
     if link["longest_silence_s"]:
         text += f". Longest silence {length(link['longest_silence_s'])}, reconnected {link['connections']} time{'s' * (link['connections'] != 1)}"
     return text + "."
+
+
+def sticks(r):
+    """The pilot's link, and how long the drone followed old sticks."""
+    s, pilot = r.facts["sticks"], r.test.pilot
+    out = f"Stick link: connected {s['connected']:.0%} of the time, longest silence {length(s['longest_silence_s'])}."
+    if s["by_hand_s"] and s["old_s"] >= 0.1:
+        out += (f" The pilot flew by hand for {length(s['by_hand_s'])}; for {length(s['old_s'])} of that the drone followed "
+                f"stick positions older than 0.2 s, the oldest {length(s['oldest_s'])}.")
+    if r.facts["home_alone_s"] is None and s["connected"] < 1:
+        if pilot["receiver"] == "holds":
+            out += " The receiver repeats the last sticks when the signal is gone, so the drone cannot notice the loss."
+        elif pilot["reaction"] == "none":
+            out += " The drone's reaction to lost sticks is switched off (FS_THR_ENABLE = 0)."
+        elif pilot["route_goes_on"] and not r.test.by_hand:
+            out += " The drone is set to carry on with its route when the sticks are gone (FS_OPTIONS)."
+        elif s["longest_silence_s"] < pilot["timeout"]:
+            out += f" No silence reached the {length(pilot['timeout'])} its radio failsafe needs, and every packet restarts it."
+    return out
 
 
 def why(r):
@@ -43,11 +64,15 @@ def why(r):
     if f["home_alone_s"] is not None:
         more = f" It did so {f['home_alone_count']} times in all." if f["home_alone_count"] > 1 else ""
         out.append(f"The drone went home by itself after {length(f['home_alone_s'])}, because {cause(r)}.{more}")
+    elif r.test.by_hand:
+        out.append("The drone never went home by itself.")
     elif not r.params["FS_GCS_ENABLE"]:
         out.append("The drone's built-in reaction to a lost link is switched off (FS_GCS_ENABLE = 0).")
     elif f["modes"]:
         out.append(f"The drone never went home by itself. {silence}; the built-in timer needs "
                    f"{length(r.params['FS_GCS_TIMEOUT'])}, and every heartbeat restarts it.")
+    if f["sticks"]:
+        out.append(sticks(r))
     given = [o for o in f["orders"] if o["at_s"] is not None]
     if len(given) > 3:
         worked = [o["works_s"] for o in given if o["works_s"] is not None]
@@ -141,12 +166,14 @@ def chart(r):
                  f'<text class="label" x="{x(t) + (-5 if right else 5):.1f}" y="{12 + 13 * row}" '
                  f'text-anchor="{"end" if right else "start"}">{escape(label)} {length(t)}</text>')
 
-    s.append(f'<text class="axis" x="{LEFT - 8}" y="{LINK_Y + 4}" text-anchor="end">Link</text>')
     columns = W - LEFT - RIGHT
-    levels = [(c, round(up * 4) / 4) for c, up in shares(tl["link"], end, columns)]
-    for a, b, up in spans(levels, columns):
-        box = f'x="{LEFT + a}" y="{LINK_Y - 6}" width="{b - a}" height="12"'
-        s.append(f'<rect class="down" {box}/>' + (f'<rect class="up" {box} opacity="{up}"/>' if up else ""))
+    rows = [("Link", LINK_Y, tl["link"])] + ([("Sticks", LINK_Y - 18, tl["sticks"])] if tl["sticks"] else [])
+    for name, row_y, bands in rows:
+        s.append(f'<text class="axis" x="{LEFT - 8}" y="{row_y + 4}" text-anchor="end">{name}</text>')
+        levels = [(c, round(up * 4) / 4) for c, up in shares(bands, end, columns)]
+        for a, b, up in spans(levels, columns):
+            box = f'x="{LEFT + a}" y="{row_y - 6}" width="{b - a}" height="12"'
+            s.append(f'<rect class="down" {box}/>' + (f'<rect class="up" {box} opacity="{up}"/>' if up else ""))
     s.append(f'<text class="axis" x="{LEFT - 8}" y="{BEAT_Y + 4}" text-anchor="end">Heartbeats</text>')
     grouped = any(n > 1 for _, n, _ in tl["heartbeats"]) or len(tl["heartbeats"]) > 200
     for i, (t, sent, lost) in enumerate(tl["heartbeats"]):
@@ -191,16 +218,16 @@ def way_text(w):
 
 def setup_table(r):
     test = r.test
-    rows = "".join(f"<tr><td>{i}</td><td>{length(s.seconds)}</td><td>{way_text(s.to_drone)}</td><td>{way_text(s.to_operator)}</td></tr>"
+    rows = "".join(f"<tr><td>{i}</td><td>{length(s.seconds)}</td><td>{way_text(s.to_drone)}</td><td>{way_text(s.to_operator)}</td>{f"<td>{way_text(s.sticks)}</td>" if test.pilot else ""}</tr>"
                    for i, s in enumerate(test.timeline.steps, 1))
     repeat = f" The steps repeat until {length(test.total)}." if test.total > test.timeline.cycle else ""
-    begin = "waiting on the ground" if test.start == "ground" else "in the air, on its route"
+    begin = "waiting on the ground" if test.start == "ground" else "in the air, flown by the pilot" if test.by_hand else "in the air, on its route"
     settings = ", ".join(f"{k} = {v:g}" for k, v in r.params.items())
     d = test.drone
     check = f"on, needs {d['min_heard']} heartbeats in {length(d['window'])}" if r.params["SCR_ENABLE"] else "off"
     return (f"<details><summary>How this test was set up</summary><p>The drone began {begin}.{repeat} Smarter link check: {check}. "
             f"Random seed: {test.seed}.</p><table><tr><th>Step</th><th>Time</th><th>Operator to drone</th>"
-            f'<th>Drone to operator</th></tr>{rows}</table><p class="small">ArduPilot settings: {escape(settings)}</p></details>')
+            f'<th>Drone to operator</th>{"<th>Sticks</th>" if test.pilot else ""}</tr>{rows}</table><p class="small">ArduPilot settings: {escape(settings)}</p></details>')
 
 
 def section(r):

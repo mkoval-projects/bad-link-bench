@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .link import DOWN, UP, Step, Timeline, Way
+from .link import DOWN, STICKS, UP, Step, Timeline, Way
 
 ROOT = Path(__file__).resolve().parent.parent
 MY_TESTS = ROOT / "my_tests"
@@ -41,9 +41,14 @@ class Test:
             raise AttributeError(name) from None
 
     @property
+    def by_hand(self):
+        """The pilot flies with the sticks, not the autopilot along its route."""
+        return bool(self.pilot) and self.pilot["flies"] == "sticks"
+
+    @property
     def observed(self):
         """No pass rule: the run only shows what happens."""
-        return not any(self.rule[k] for k in ("home", "order_s", "order_up_s", "confirm_s", "land_m"))
+        return not any(self.rule[k] for k in ("home", "order_s", "order_up_s", "confirm_s", "land_m", "old_sticks_s"))
 
     @property
     def params(self):
@@ -51,6 +56,10 @@ class Test:
         d = self.drone
         params = {"FS_GCS_ENABLE": int(d["timer"]), "FS_GCS_TIMEOUT": d["timeout"], "AUTO_OPTIONS": 3,
                   "SCR_ENABLE": int(d["link_check"])}
+        if self.pilot:
+            p = self.pilot
+            params |= {"FS_THR_ENABLE": int(p["reaction"] == "home"), "RC_FS_TIMEOUT": p["timeout"],
+                       "FS_OPTIONS": 16 + int(p["route_goes_on"]), "FLTMODE4": 5}      # 16 is the default, 5 is Loiter
         if self.total > LONG:
             params["LOG_BACKEND_TYPE"] = 0      # that log would reach tens of GB in 7 days
         return params
@@ -69,6 +78,8 @@ class Test:
             out.append(f"obeys every order within {length(r['order_up_s'])} of working connection")
         if r["confirm_s"]:
             out.append(f"confirms every order within {length(r['confirm_s'])}")
+        if r["old_sticks_s"]:
+            out.append(f"never flies on stick positions older than {length(r['old_sticks_s'])}")
         if r["land_m"]:
             out.append(f"lands within {r['land_m']:g} m of home")
         return f"The drone {', '.join(out)}." if out else "No rule: this test only shows what happens."
@@ -158,11 +169,28 @@ def read_step(data, where, seconds=None):
         raise ValueError(f"{where}: seconds is missing")
     out[UP] = read_way(r.get(UP, {}), f"{where}, operator to drone")
     out[DOWN] = read_way(r.get(DOWN, out[UP]), f"{where}, drone to operator")
+    out[STICKS] = read_way(r.get(STICKS, {}), f"{where}, pilot's sticks")
     return r.done(out)
 
 
+def read_pilot(data, test):
+    """The remote control. None: always connected and not part of the test."""
+    if data is None:
+        if any(s[STICKS] != read_way({}, "") for s in test["steps"]):
+            raise ValueError("Test: the stick link is spoiled, but the pilot's sticks are not part of the test")
+        return None
+    r = Reader(data, "Pilot")
+    out = r.done({"flies": r.choice("flies", ("route", "sticks"), "sticks"),
+                  "receiver": r.choice("receiver", ("silent", "holds"), "silent"),
+                  "reaction": r.choice("reaction", ("home", "none"), "home"),
+                  "timeout": r.number("timeout", 0.5, 10, 1), "route_goes_on": r.flag("route_goes_on", False)})
+    if out["flies"] == "sticks" and (test["start"] == "ground" or test["operator"] == "mini_gcs"):
+        raise ValueError("Pilot: flying by hand only works when this program is the operator and the drone begins in the air")
+    return out
+
+
 def make_step(data):
-    return Step(data["seconds"], Way(**data[UP]), Way(**data[DOWN]))
+    return Step(data["seconds"], Way(**data[UP]), Way(**data[DOWN]), Way(**data[STICKS]))
 
 
 def read(data, key="custom"):
@@ -177,6 +205,7 @@ def read(data, key="custom"):
     if not out["steps"]:
         raise ValueError("Test: add at least one link step")
     once = sum(s["seconds"] for s in out["steps"])
+    out["pilot"] = read_pilot(r.get("pilot", None), out)
     out["total"] = r.number("total", 1, LONGEST, once)
     if once > LONGEST:
         raise ValueError("Test: the steps add up to more than 7 days")
@@ -212,7 +241,10 @@ def read(data, key="custom"):
         "home": u.choice("home", (None, "within", "never"), None), "home_s": u.number("home_s", 0.1, LONGEST),
         "from_step": int(u.number("from_step", 1, len(out["steps"]), 1)), "order_s": u.number("order_s", 0.1, LONGEST),
         "order_up_s": u.number("order_up_s", 0.1, LONGEST),
-        "confirm_s": u.number("confirm_s", 0.1, LONGEST), "land_m": u.number("land_m", 0.1, 100_000)})
+        "confirm_s": u.number("confirm_s", 0.1, LONGEST), "land_m": u.number("land_m", 0.1, 100_000),
+        "old_sticks_s": u.number("old_sticks_s", 0.1, LONGEST)})
+    if rule["old_sticks_s"] and not (out["pilot"] and out["pilot"]["flies"] == "sticks"):
+        raise ValueError("Pass rule: it checks the sticks, but the pilot does not fly by hand")
     if rule["home"] == "within" and rule["home_s"] is None:
         raise ValueError("Pass rule: within how many seconds must the drone go home?")
     if (rule["order_s"] or rule["order_up_s"] or rule["confirm_s"]) and not out["orders"]:

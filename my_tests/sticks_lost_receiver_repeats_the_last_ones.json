@@ -1,0 +1,65 @@
+{
+ "title": "Sticks lost, receiver repeats the last ones",
+ "start": "air",
+ "operator": "bench",
+ "steps": [
+  {
+   "seconds": 60,
+   "to_drone": {
+    "cut": false,
+    "loss": 0,
+    "delay": 0,
+    "down": 0,
+    "up": 0,
+    "quality": null,
+    "swing": 300
+   },
+   "to_operator": {
+    "cut": false,
+    "loss": 0,
+    "delay": 0,
+    "down": 0,
+    "up": 0,
+    "quality": null,
+    "swing": 300
+   },
+   "sticks": {
+    "cut": true,
+    "loss": 0,
+    "delay": 0,
+    "down": 0,
+    "up": 0,
+    "quality": null,
+    "swing": 300
+   }
+  }
+ ],
+ "pilot": {
+  "flies": "sticks",
+  "receiver": "holds",
+  "reaction": "home",
+  "timeout": 1,
+  "route_goes_on": false
+ },
+ "total": 60,
+ "orders": [],
+ "drone": {
+  "timer": true,
+  "timeout": 5,
+  "link_check": true,
+  "window": 20,
+  "min_heard": 7
+ },
+ "rule": {
+  "home": "within",
+  "home_s": 10,
+  "from_step": 1,
+  "order_s": null,
+  "order_up_s": null,
+  "confirm_s": null,
+  "land_m": null,
+  "old_sticks_s": null
+ },
+ "stop_when_landed": false,
+ "seed": 1
+}
