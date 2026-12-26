@@ -1,6 +1,6 @@
 # Bad link test bench
 
-**[Watch five recorded flights in your browser](https://mkoval-projects.github.io/bad-link-bench/)**
+**[Watch recorded flights in your browser](https://mkoval-projects.github.io/bad-link-bench/)**
 
 What does a drone do when its radio link goes bad? This tool flies a simulated
 drone, spoils the link between the drone and its operator, and checks the
@@ -35,17 +35,23 @@ which is not in this repository: see [Rebuild the simulator](#rebuild-the-simula
 .venv/bin/python -m pytest
 ```
 
-It takes about 2.5 minutes: the four flights run at the same time, in real time.
-Then open `report.html`. Every run is also kept in `runs/` (about 40 MB each) with:
+It takes about 5 minutes: the ready-made flights run at the same time, in real time.
+Then open `report.html`. Every run is also kept in `runs/` with:
 
 - `messages.jsonl`: every message and whether it was delivered or lost
-- `logs/00000001.BIN`: the drone's own flight log
+- `minutes.csv`: one line a minute, with the memory in use
+- `logs/00000001.BIN`: the drone's own flight log (tests up to 30 minutes)
 
-Only the quick checks, without the simulator (about 2 seconds):
+There are three sets, and any test can be run by name:
 
 ```bash
-.venv/bin/python -m pytest tests/test_link.py tests/test_rules.py tests/test_live.py
+.venv/bin/python -m badlink.run fast      # checks without a drone, seconds
+.venv/bin/python -m badlink.run smoke     # one flight, about 2 minutes
+.venv/bin/python -m badlink.run full      # all ready-made tests, about 5 minutes
+.venv/bin/python -m badlink.run --list
 ```
+
+The exit code is 0 only if nothing failed.
 
 Try another drone setting:
 
@@ -59,13 +65,17 @@ Try another drone setting:
 .venv/bin/python -m badlink.live
 ```
 
-This opens a page on your own computer. Pick a test, press Start and watch:
+This opens a page on your own computer. Pick a test or set up your own, press
+Start and watch:
 
 - messages travelling between the operator and the drone, and where they get lost
 - the real drone on a map, next to where the operator *thinks* it is
 - how close the built-in timer and the smarter check are to sending it home
 
 ![Replay page: the drone goes home on a flapping link](docs/live.png)
+
+You can also change the link while the drone flies. Such a flight has no pass or
+fail, because it no longer follows a plan.
 
 Take-off needs about a minute. The page runs the same flight code as the tests.
 The only difference is that the operator also asks for the drone's position, twice
@@ -79,7 +89,46 @@ GitHub Pages. To record the flights again into `docs/`:
 .venv/bin/python -m badlink.record
 ```
 
-## Scenarios and rules
+## Set up your own test
+
+Everything on the setup form can also be written in a JSON file in `my_tests/`.
+Two examples are there.
+
+- **Link**, in steps that follow one another and repeat, for each direction:
+  cut, always up, regular (down, then up) or random, with message loss and delay.
+- **Random link**: you choose the average quality and how often conditions change.
+  Conditions differ from one spell to the next, so there can be hours of near
+  silence and then a good hour. The average stays within 3 points of your choice.
+- **Orders**: start, return home, or fly to a new target, once or again and again.
+- **Drone**: the timer, the smarter check and their limits. Switch both off for a
+  drone that should finish its job alone.
+- **Pass rule**, or none, to only see what happens. On a random link, judge orders
+  by seconds of *working link*, not by the clock.
+- **Seed**: the same number repeats the same link. "Different every time" picks a
+  new one and writes it in the report.
+
+| Quality | Time connected |
+|---|---|
+| Very bad | about 5% |
+| Bad | about 30% |
+| Good | about 60% |
+| Very good | about 90% |
+| Ideal | 100% |
+
+These names are this project's own, not a standard. The report gives the average
+for the whole flight.
+
+### Long tests
+
+A test may last up to 7 days, in real time. Memory and disk use stay bounded, and
+the computer is kept awake. If it sleeps anyway, the test says so and fails.
+A full 7 days has not been flown in real time yet.
+
+There is no fast-forward. At 5 times the speed the 50% loss test once gave a very
+different answer (the order worked after 14.3 s instead of 1.0 s), and at 100 times
+the tests failed, because the simulator could not keep up.
+
+## Ready-made tests and rules
 
 | Scenario | What the link does | Safe means |
 |---|---|---|
@@ -87,6 +136,8 @@ GitHub Pages. To record the flights again into `docs/`:
 | 50% loss | Each message has a 50% chance of being lost | Continues or returns home; the operator's order works within 10 s |
 | 3 s delay | Every message is 3 s late, both ways | No false alarm; one order works within 5 s, confirmed within 8 s |
 | Flapping | 3 s down, 1 s up, repeated | Returns home within 30 s |
+| Silence, then a new target | Cut for 45 s, then clean | Flies on alone; the new target works within 5 s of working link |
+| Random, bad | Comes and goes, connected 30% of the time | Flies on alone; each new target works within 5 s of working link |
 
 The limits are in `badlink/rules.py`. They are this project's own judgement,
 not an industry standard.
@@ -155,7 +206,10 @@ This is how the ArduPilot setting is designed to work, not an ArduPilot bug.
 | `badlink/link.py` | The bad link |
 | `badlink/drone.py` | Starts the simulator; control station and observer |
 | `onboard/link_check.lua` | The smarter link check, runs on the drone |
+| `badlink/plan.py` | Reads and checks a test |
 | `badlink/scenario.py` | One flight from take-off to result |
+| `badlink/recorder.py`, `stream.py` | Measures a flight without filling the memory |
+| `badlink/run.py` | Runs tests from the command line |
 | `badlink/rules.py` | Scenarios and safety limits |
 | `badlink/report.py` | HTML report |
 | `badlink/live.py`, `live.html` | Live view in the browser |
@@ -167,7 +221,9 @@ This is how the ArduPilot setting is designed to work, not an ArduPilot bug.
 - Drone settings are changed from ArduPilot's defaults: `FS_GCS_ENABLE = 1`
   (return home when the operator link is lost; the default is 0, do nothing),
   `SCR_ENABLE = 1` (allows onboard scripts), and `AUTO_OPTIONS = 3` (allows arming and take-off in AUTO).
-- One flight per scenario. More random seeds would say more about 50% loss.
+- One flight per scenario. More random seeds would say more about random links.
+- The random link is a model made for this project, not a recording of a real radio.
+- The simulated battery is not realistic, so a 7-day test says nothing about endurance.
 - The check's numbers (7 of 20) were chosen for these scenarios. A milder flapping
   link, such as 2 s down and 2 s up, delivers about half the heartbeats and is
   not caught.

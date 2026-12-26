@@ -10,7 +10,6 @@
 body{background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif;max-width:1120px;margin:0 auto;padding:20px 16px 48px}
 h1{font-size:20px;margin:0}h2{font-size:15px;margin:0 0 8px}p{margin:0}
 header{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;margin-bottom:16px}
-form{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin-left:auto}
 select,button{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--ink2);border-radius:6px;padding:6px 12px}
 button{cursor:pointer}button.main{background:var(--ink);color:var(--bg);border-color:var(--ink)}button:disabled{opacity:.4;cursor:default}
 .now{border-left:4px solid var(--ink2);padding:4px 0 4px 14px;margin-bottom:16px;min-height:62px}
@@ -18,11 +17,11 @@ button{cursor:pointer}button.main{background:var(--ink);color:var(--bg);border-c
 #headline{font-size:24px;font-weight:600;line-height:1.25}.small,.legend{color:var(--ink2);font-size:13px}
 .panel{border-top:1px solid var(--grid);padding:14px 0 18px}
 .cols{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(260px,1fr);gap:0 32px}
-@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}form{margin-left:0}}
+@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}.row label{white-space:normal!important}}
 svg{display:block;width:100%}.scroll{overflow-x:auto}.scroll svg{min-width:640px}
 text{fill:var(--ink);font-size:14px}.axis{fill:var(--ink2);font-size:12px}
 .box{fill:var(--soft);stroke:var(--grid)}.grid{stroke:var(--grid)}
-.legend{margin-top:8px}.legend span{margin-right:16px;white-space:nowrap}
+.legend{margin-top:8px;display:flex;flex-wrap:wrap;gap:2px 16px}
 .k{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;background:var(--drone)}
 .k.o{background:var(--screen)}.k.wide{width:14px;border-radius:2px}.k.d{background:var(--down)}.x{color:var(--bad);margin-right:4px}
 a{color:var(--drone)}#player{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:16px}#play{min-width:84px}#seek{flex:1;min-width:160px}#time{font-variant-numeric:tabular-nums;min-width:62px}#about{flex-basis:100%}
@@ -30,6 +29,11 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0 0 18px}dt{c
 .gauge{margin-bottom:16px}.gauge b{font-variant-numeric:tabular-nums}
 .bar{position:relative;height:12px;background:var(--grid);border-radius:3px;margin:5px 0 4px}
 .bar i{position:absolute;inset:0 auto 0 0;background:var(--drone);border-radius:3px}.bar.alarm i{background:var(--bad)}
+fieldset{border:0;border-top:1px solid var(--grid);margin:0;padding:12px 0 14px;min-width:0}legend{font-weight:600;padding:0 10px 0 0}
+#setup input,#setup select,#hand input,#hand select{font:inherit;font-size:14px;color:inherit;background:var(--bg);border:1px solid var(--ink2);border-radius:5px;padding:4px 6px}
+#setup input[type=number],#hand input[type=number]{width:76px}#setup input.wide{width:260px;max-width:100%}
+.row{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:6px 0}.row label{white-space:nowrap}.card{border:1px solid var(--grid);border-radius:8px;padding:6px 12px;margin:8px 0}
+button.small{font-size:13px;padding:3px 10px}#preview svg{height:26px;border-radius:3px}#error{color:var(--bad);font-weight:600}
 .bar u{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink)}
 ol{list-style:none;margin:0;padding:0;max-height:260px;overflow-y:auto}li{display:grid;grid-template-columns:72px 1fr;padding:3px 0}li time{color:var(--ink2);font-variant-numeric:tabular-nums}
 table{border-collapse:collapse;width:100%;font-size:14px;margin-top:10px}th,td{text-align:left;padding:5px 10px 5px 0;border-bottom:1px solid var(--grid)}
@@ -37,11 +41,9 @@ table{border-collapse:collapse;width:100%;font-size:14px;margin-top:10px}th,td{t
 </style>
 
 <header><h1 id="title">Bad link: live view</h1>
-<form id="form">
-<label>Test <select id="scenario"></select></label>
-<label id="checklabel"><input type="checkbox" id="check" checked> Smarter link check</label>
-<button class="main" id="start">Start</button><button type="button" id="stop" disabled>Stop</button>
-</form></header>
+<label id="pick" hidden>Flight <select id="recording"></select></label>
+<button type="button" id="stop" hidden style="margin-left:auto">Stop the flight</button></header>
+<form id="setup" class="panel" hidden></form>
 <div id="player" hidden><button type="button" class="main" id="play">Pause</button><input type="range" id="seek" min="0" step="0.1" aria-label="Time in the flight"><span id="time"></span>
 <label>Speed <select id="speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
 <p class="small" id="about"></p></div>
@@ -50,6 +52,8 @@ table{border-collapse:collapse;width:100%;font-size:14px;margin-top:10px}th,td{t
 <div class="panel" id="result" hidden><h2>Result</h2><p id="why"></p><table id="checks"></table>
 <p id="reportlink" style="margin-top:10px"><a id="report" href="/report" target="_blank">Open the full report of this flight</a></p></div>
 
+<form id="hand" class="panel" hidden><h2>Change the link now</h2><div id="handway"></div>
+<button class="small">Use this link from now on</button> <span class="small" id="handnote">After this the flight has no pass or fail, because it no longer follows the plan.</span></form>
 <div class="panel"><h2>Messages right now</h2><div class="scroll">
 <svg id="strip" viewBox="0 0 1000 176" role="img" aria-label="Messages between the operator and the drone">
 <line class="grid" x1="150" x2="850" y1="62" y2="62"/><line class="grid" x1="150" x2="850" y1="116" y2="116"/>
@@ -58,20 +62,20 @@ table{border-collapse:collapse;width:100%;font-size:14px;margin-top:10px}th,td{t
 <text x="500" y="17" text-anchor="middle" id="linkname"></text>
 <text class="axis" x="275" y="50" text-anchor="middle">"I'm here" and orders →</text><text class="axis" x="725" y="138" text-anchor="middle">← drone's position</text>
 <g id="dots"></g></svg></div>
-<p class="legend"><span><i class="k"></i>Operator's heartbeat</span><span><i class="k wide"></i>"Return home" order</span><span><i class="k o"></i>Drone's position</span><span><b class="x">✕</b>Lost</span></p></div>
+<p class="legend"><span><i class="k"></i>Operator's heartbeat</span><span><i class="k wide"></i>Order</span><span><i class="k o"></i>Drone's position</span><span><b class="x">✕</b>Lost</span></p></div>
 
 <div class="cols">
 <div class="panel"><h2>Map</h2><svg id="map" viewBox="-70 -455 940 520" role="img" aria-label="Map with the planned route and the drone"></svg>
-<p class="legend"><span><i class="k"></i>Real drone and its path</span><span><i class="k o"></i>Where the operator sees it</span><span>- - Planned route</span></p></div>
+<p class="legend"><span><i class="k"></i>Real drone and its path</span><span><i class="k o"></i>Where the operator sees it</span><span>- - Planned route</span><span><b>+</b> New target</span></p></div>
 <div class="panel"><h2>Drone</h2>
-<dl><dt>Doing</dt><dd id="mode">–</dd><dt>From home</dt><dd id="dist">–</dd><dt>Height</dt><dd id="alt">–</dd><dt>Operator's data</dt><dd id="age">–</dd></dl>
+<dl><dt>Doing</dt><dd id="mode">–</dd><dt>From home</dt><dd id="dist">–</dd><dt>Height</dt><dd id="alt">–</dd><dt>Operator's data</dt><dd id="age">–</dd><dt>Link now</dt><dd id="linknow">–</dd><dt>Link so far</dt><dd id="avg">–</dd></dl>
 <h2>What can send it home by itself</h2>
-<div class="gauge">Built-in timer: silent for <b id="silence">–</b><div class="bar" id="bar1"><i></i></div><p class="small" id="note1"></p></div>
+<div class="gauge" id="g1">Built-in timer: silent for <b id="silence">–</b><div class="bar" id="bar1"><i></i></div><p class="small" id="note1"></p></div>
 <div class="gauge" id="g2">Smarter check: heard <b id="heard">–</b><div class="bar" id="bar2"><i></i><u></u></div><p class="small" id="note2"></p></div>
 </div></div>
 
 <div class="panel"><h2>Distance from home</h2><div id="chart" class="scroll"><svg id="plot" viewBox="0 0 1080 270" role="img" aria-label="Distance from home over time, link state and heartbeats"></svg><div id="tip" hidden></div></div>
-<p class="legend"><span><i class="k wide"></i>Link up</span><span><i class="k wide d"></i>Link down</span><span><i class="k"></i>Heartbeat passed</span><span><b class="x">✕</b>Heartbeat lost</span></p></div>
+<p class="legend"><span><i class="k wide"></i>Link up</span><span><i class="k wide d"></i>Link down (paler blue: up part of the time)</span><span><i class="k"></i>Heartbeat passed</span><span><b class="x">✕</b>Heartbeat lost</span></p></div>
 <div class="panel"><h2>What happened</h2><ol id="log"></ol></div>
 
 <script>
@@ -79,129 +83,227 @@ const SETUP=/*SETUP*/null,$=id=>document.getElementById(id),NS='http://www.w3.or
 const el=(tag,attrs,text)=>{const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e};
 const css={drone:'var(--drone)',screen:'var(--screen)',down:'var(--down)',bad:'var(--bad)',ink:'var(--ink)',ink2:'var(--ink2)'};
 let f,offset=-Infinity,online=false;
-const clean=()=>({sc:null,check:true,phase:'',spoiled:null,drone:[],screen:null,mode:null,armed:false,rtl:null,landed:null,msgs:[],arrived:[],beats:[],log:[],result:null,orders:0,took:null});
+const clean=()=>({test:null,phase:'',spoiled:null,drone:[],screen:null,mode:null,armed:false,home:null,landed:null,msgs:new Map(),arrived:[],beats:[],bands:[],link:null,target:null,tries:null,result:null,hand:false,step:null});
 f=clean();
 const tape=SETUP.recordings?{events:[],at:0,next:0,playing:false}:null;      // replay instead of a live flight
 const clock=()=>tape?tape.at:performance.now()/1000+offset;
-const linkUp=t=>{const s=f.sc;if(f.spoiled==null||t<f.spoiled||!s)return true;if(s.cut)return false;return !s.down||(t-f.spoiled)%(s.down+s.up)>=s.down};
-const rel=t=>f.spoiled==null?'':(t-f.spoiled).toFixed(1)+' s';
-const running=()=>f.sc&&!f.result;
+const running=()=>f.test&&!f.result;
+const length=s=>{if(Math.abs(s)<120)return (+s.toFixed(1))+' s';s=Math.round(s);const d=Math.floor(s/86400),two=n=>String(n).padStart(2,'0');return (d?d+' d ':'')+Math.floor(s%86400/3600)+':'+two(Math.floor(s%3600/60))+':'+two(s%60)};
+const rel=t=>f.spoiled==null?'':length(t-f.spoiled);
+// Lists stay short for a week: a full one is halved by merging neighbours.
+const pack=(list,limit,merge)=>{if(list.length<limit)return;const out=[];for(let i=0;i<list.length-1;i+=2)out.push(merge(list[i],list[i+1]));if(list.length%2)out.push(list.at(-1));list.splice(0,list.length,...out)};
+const quality=share=>share>=.995?'Ideal':Object.entries(SETUP.qualities).slice(0,-1).reduce((a,b)=>Math.abs(b[1]-share)<Math.abs(a[1]-share)?b:a)[0];
+const ORDERS={home:'return home',start:'start or go on with the route',goto:'fly to a new target'};
 
-if(!tape){SETUP.scenarios.forEach(s=>$('scenario').append(new Option(s.title,s.key)));$('scenario').value='flapping'}
+function note(t,text){const li=document.createElement('li'),a=document.createElement('time'),b=document.createElement('span');
+  li.dataset.t=t;b.textContent=text;li.append(a,b);$('log').prepend(li);while($('log').children.length>300)$('log').lastChild.remove();
+  a.textContent=f.spoiled==null||t<f.spoiled?'before':rel(t);return b}
+function endBand(t){const l=f.link;if(l&&t>l.t){const long=t-l.t;f.bands.push({t:l.t,long,up:long*l.up,good:long*l.up*(1-l.loss)});
+  pack(f.bands,2000,(a,b)=>({t:a.t,long:a.long+b.long,up:a.up+b.up,good:a.good+b.good}))}}
 
-function note(t,text){f.log.push(t);const li=document.createElement('li'),a=document.createElement('time'),b=document.createElement('span');
-  li.dataset.t=t;b.textContent=text;li.append(a,b);$('log').prepend(li);stamp()}
-function stamp(){document.querySelectorAll('#log li').forEach(li=>li.firstChild.textContent=f.spoiled==null||+li.dataset.t<f.spoiled?'before':rel(+li.dataset.t))}
-
-function take(e){
-  if(e.kind=='run'){f.sc=SETUP.scenarios.find(s=>s.key==e.key);f.check=e.link_check;if(!tape){$('scenario').value=e.key;$('check').checked=e.link_check}}
-  else if(e.kind=='phase'){f.phase=e.text;note(e.t,e.text)}
-  else if(e.kind=='spoiled'){f.spoiled=e.t;note(e.t,'The link goes bad: '+f.sc.title);stamp()}
-  else if(e.kind=='drone')f.drone.push({...e,d:Math.hypot(e.n,e.e)});
-  else if(e.kind=='screen')f.screen=e;
-  else if(e.kind=='mode'){const was=f.mode;f.mode=e.mode;
-    if(f.spoiled!=null){if(e.mode=='RTL'&&was!='RTL'){f.rtl=e.t;note(e.t,'The drone turns back and goes home')}
-      if(f.armed&&!e.armed){f.landed=e.t;note(e.t,'The drone has landed and stopped its motors')}}
+function take(e){const k=e.kind;
+  if(k=='run'){f.test=e.test;f.rule=e.rule;if(!tape)$('setup').hidden=true}
+  else if(k=='phase'){f.phase=e.text;note(e.t,e.text)}
+  else if(k=='spoiled'){f.spoiled=e.t;note(e.t,'The test begins: '+f.test.title)}
+  else if(k=='step'){f.step=e.number;if(f.test.steps.length>1)note(e.t,'Link step '+(e.number+1))}
+  else if(k=='manual'){f.hand=true;note(e.t,'You changed the link: '+wayText(e.step.to_drone))}
+  else if(k=='link'){endBand(e.t);f.link=e}
+  else if(k=='band')f.bands.push(e);
+  else if(k=='drone'){f.drone.push({...e,d:Math.hypot(e.n,e.e)});pack(f.drone,4000,(a,b)=>a.d>b.d?a:b)}
+  else if(k=='screen')f.screen=e;
+  else if(k=='mode'){const was=f.mode;f.mode=e.mode;
+    if(f.spoiled!=null){if(e.mode!=was&&was&&e.armed)note(e.t,{RTL:'The drone turns back and goes home',GUIDED:'The drone flies to the new target',AUTO:'The drone follows its route'}[e.mode]||'The drone is in mode '+e.mode);
+      if(e.mode=='RTL'&&was!='RTL')f.home??=e.t;
+      if(f.armed&&!e.armed){f.landed=e.t;note(e.t,'The drone has landed and stopped its motors')}
+      if(!f.armed&&e.armed){f.landed=null;note(e.t,'The drone starts its motors')}}
     f.armed=e.armed}
-  else if(e.kind=='sent'){f.msgs.push(e);if(e.what=='beat')f.beats.push(e);
-    if(e.what=='order')note(e.t,'The operator orders "return home"'+(e.lost?', but the order is lost':''))}
-  else if(e.kind=='arrived'){if(e.what=='beat')f.arrived.push(e.t);if(e.what=='order')note(e.t,'The order reaches the drone');
-    if(e.what=='answer')note(e.t,"The drone's answer reaches the operator")}
-  else if(e.kind=='text')note(e.t,'Drone says: '+e.text);
-  else if(e.kind=='result'){f.result=e;showResult()}
+  else if(k=='order'){if(e.target)f.target=e.target;const text='The operator orders: '+ORDERS[e.what]+(e.target?` (${Math.abs(e.target[0])} m ${e.target[0]<0?'south':'north'}, ${Math.abs(e.target[1])} m ${e.target[1]<0?'west':'east'})`:'');
+    f.tries={line:note(e.t,text),text,n:0,lost:0,reached:false,answered:false}}
+  else if(k=='sent'){f.msgs.set(e.id,e);if(f.msgs.size>1500)f.msgs.delete(f.msgs.keys().next().value);
+    if(e.what=='beat'){f.beats.push({t:e.t,sent:1,lost:+e.lost});pack(f.beats,600,(a,b)=>({t:a.t,sent:a.sent+b.sent,lost:a.lost+b.lost}))}
+    if(e.what=='order'&&f.tries){const o=f.tries;o.n++;o.lost+=e.lost;o.line.textContent=o.text+(o.n>1||o.lost?`. Sent ${o.n} time${o.n>1?'s':''}, ${o.lost} lost`:'')}}
+  else if(k=='beats')f.beats.push(e);
+  else if(k=='arrived'){const m=f.msgs.get(e.id);if(m)m.arr=e.t;if(e.what=='beat'){f.arrived.push(e.t);if(f.arrived.length>700)f.arrived.splice(0,300)}
+    const o=f.tries;if(o&&e.what=='order'&&!o.reached){o.reached=true;note(e.t,'The order reaches the drone')}
+    if(o&&e.what=='answer'&&!o.answered){o.answered=true;note(e.t,"The drone's answer reaches the operator")}}
+  else if(k=='text')note(e.t,'Drone says: '+e.text);
+  else if(k=='result'){endBand(e.t);f.link=null;f.result=e;f.end=e.t;showResult()}
 }
 function showResult(){const r=f.result;$('result').hidden=false;$('why').textContent=r.why;const t=$('checks');t.replaceChildren();
-  $('reportlink').hidden=!r.report;
+  $('reportlink').hidden=!r.report;if(!tape)$('setup').hidden=false;
   const row=(cells,tag)=>{const tr=document.createElement('tr');cells.forEach(c=>{const x=document.createElement(tag);x.textContent=c;tr.append(x)});t.append(tr)};
   if(r.checks.length){row(['Check','Limit','Measured','Result'],'th');r.checks.forEach(c=>row([c[0],c[1],c[2],c[3]?'✓ pass':'✕ fail'],'td'))}}
-function reset(){f=clean();$('log').replaceChildren();$('result').hidden=true;drawn=0;buildMap()}
+function reset(){f=clean();$('log').replaceChildren();$('result').hidden=true;drawn=-1e9;view=null;if(!tape)$('setup').hidden=false}
 
 if(!tape){const source=new EventSource('/events');
-source.onmessage=m=>{const d=JSON.parse(m.data);online=true;offset=Math.max(offset,d.now-performance.now()/1000);if(d.reset)reset();
-  d.events.forEach(take);const cut=clock()-12;if(f.msgs.length>400)f.msgs=f.msgs.filter(x=>x.t>cut);slow()};
+source.onmessage=m=>{const d=JSON.parse(m.data);online=true;offset=Math.max(offset,d.now-performance.now()/1000);if(d.reset)reset();d.events.forEach(take);slow()};
 source.onerror=()=>{online=false;slow()}}
+const post=async(path,data)=>{try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data||{})});return await r.json()}catch{return {error:'The program is not running'}}};
+$('stop').onclick=()=>{$('stop').disabled=true;post('/stop')};
 
-$('form').onsubmit=async e=>{e.preventDefault();if(tape)return;$('start').disabled=true;
-  await fetch('/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scenario:$('scenario').value,link_check:$('check').checked})}).catch(()=>{})};
-$('stop').onclick=()=>{$('stop').disabled=true;fetch('/stop',{method:'POST'}).catch(()=>{})};
+/* --- setting up a test --- */
+const h=(tag,props,...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids.filter(k=>k!=null));return e};
+const row=(...kids)=>h('div',{className:'row'},...kids),label=(text,...inputs)=>h('label',{},text+' ',...inputs);
+const UNITS=[['seconds',1],['minutes',60],['hours',3600],['days',86400]];
+let T,preview_timer,draw=()=>{};
+const changed=()=>{clearTimeout(preview_timer);preview_timer=setTimeout(preview,250)};
+const number=(o,k,opt={})=>h('input',{type:'number',step:'any',min:opt.min??0,value:o[k]==null?'':+(o[k]*(opt.times||1)).toFixed(6),placeholder:opt.empty||'',
+  oninput:e=>{o[k]=e.target.value===''?null:+e.target.value/(opt.times||1);changed()}});
+function time(o,k,empty){let u=[...UNITS].reverse().find(x=>o[k]&&o[k]>=x[1]&&Number.isInteger(o[k]/x[1]*4))||UNITS[0];
+  const n=h('input',{type:'number',step:'any',min:0,value:o[k]==null?'':+(o[k]/u[1]).toFixed(6),placeholder:empty||''});
+  const s=choice(UNITS.map(x=>[x[0],x[0]]),u[0],v=>{u=UNITS.find(x=>x[0]==v);n.oninput()});n.oninput=()=>{o[k]=n.value===''?null:+n.value*u[1];changed()};return h('span',{},n,' ',s)}
+const choice=(options,value,then)=>{const s=h('select',{onchange:e=>then(e.target.value)},...options.map(([v,t])=>new Option(t,v)));s.value=value;return s};
+const tick=(o,k,then)=>h('input',{type:'checkbox',checked:o[k],onchange:e=>{o[k]=e.target.checked;(then||changed)()}});
+const PERFECT={cut:false,loss:0,delay:0,down:0,up:0,quality:null,swing:300};
+const typeOf=w=>w.cut?'cut':w.quality!=null?'random':w.down?'flap':'steady';
+function wayText(w){const more=(w.loss?`, ${Math.round(w.loss*100)}% lost`:'')+(w.delay?`, ${length(w.delay)} late`:'');
+  return {cut:'cut',random:'random, '+Math.round((w.quality||0)*100)+'% connected',flap:`${length(w.down)} down, ${length(w.up)} up`,steady:more?'':'perfect'}[typeOf(w)]+(w.cut?'':typeOf(w)=='steady'?more.slice(2):more)}
+function wayForm(w,redraw){const type=typeOf(w),levels=Object.entries(SETUP.qualities),known=levels.find(l=>l[1]==w.quality);
+  return row(label('Link',choice([['random','Random: comes and goes'],['steady','Always up'],['flap','Regular: down, then up'],['cut','Cut: nothing gets through']],type,v=>{
+      Object.assign(w,PERFECT,{loss:v=='cut'?0:w.loss,delay:v=='cut'?0:w.delay},{random:{quality:.6,swing:300},steady:{},flap:{down:3,up:1},cut:{cut:true}}[v]);redraw()})),
+    ...(type=='random'?[label('Average quality',choice([...levels.map(([n,q])=>[q,`${n} (${Math.round(q*100)}% connected)`]),['own','My own %']],known?known[1]:'own',v=>{w.quality=v=='own'?.5:+v;redraw()})),
+      known?null:label('Connected, %',number(w,'quality',{times:100})),label('Conditions change about every',time(w,'swing'))]:[]).filter(Boolean),
+    ...(type=='flap'?[label('Down',time(w,'down')),label('Up',time(w,'up'))]:[]),
+    ...(type=='cut'?[]:[label(type=='random'?'Lost while up, up to %':'Messages lost, %',number(w,'loss',{times:100})),label(type=='random'?'Late by up to':'Late by',time(w,'delay'))]))}
+const copy=x=>JSON.parse(JSON.stringify(x)),same=(a,b)=>JSON.stringify(a)==JSON.stringify(b);
+function stepForm(s,i){s.linked??=same(s.to_drone,s.to_operator);const again=()=>{draw();changed()};
+  return h('div',{className:'card'},row(h('b',{},'Step '+(i+1)),label('lasts',time(s,'seconds')),label('',h('input',{type:'checkbox',checked:s.linked,onchange:e=>{s.linked=e.target.checked;s.to_operator=copy(s.to_drone);again()}}),' same in both directions'),
+      T.steps.length>1?h('button',{type:'button',className:'small',onclick:()=>{T.steps.splice(i,1);again()}},'Remove'):null),
+    s.linked?null:h('div',{className:'small'},'Operator to drone'),wayForm(s.to_drone,again),
+    ...(s.linked?[]:[h('div',{className:'small'},'Drone to operator'),wayForm(s.to_operator,again)]))}
+function orderForm(o,i){const again=()=>{draw();changed()};
+  return h('div',{className:'card'},row(label('Order',choice(Object.entries(ORDERS),o.what,v=>{o.what=v;o.north=o.east=null;again()})),label('at',time(o,'at')),
+    ...(o.what=='goto'?[label('metres north',number(o,'north',{min:-2000,empty:'random'})),label('metres east',number(o,'east',{min:-2000,empty:'random'}))]:[]),
+    label('and again every',time(o,'every','never')),label('',tick(o,'repeat'),' resend every second until confirmed'),
+    h('button',{type:'button',className:'small',onclick:()=>{T.orders.splice(i,1);again()}},'Remove')))}
+const clear=()=>{const t=copy(T);t.steps.forEach(s=>{if(s.linked)s.to_operator=copy(s.to_drone);delete s.linked});return t};
+function choose(test){T=copy(test);draw();preview()}
+function setupForm(){const R=T.rule,D=T.drone,again=()=>{draw();changed()},form=$('setup'),all=SETUP.tests;
+  const pick=choice([['','Choose a test…'],...all.map((t,i)=>[i,(t.own?'Mine: ':'')+t.test.title])],'',v=>{if(v!=='')choose(all[v].test)});
+  form.replaceChildren(row(h('h2',{style:'margin:0'},'Set up a test'),pick,h('button',{type:'button',className:'small',onclick:surprise},'Surprise me')),
+    row(label('Name',h('input',{className:'wide',value:T.title,maxLength:80,oninput:e=>T.title=e.target.value})),label('The drone begins',choice([['air','in the air, on its route'],['ground','waiting on the ground']],T.start,v=>{T.start=v;changed()})),
+      label('Total time',time(T,'total','as long as the steps'))),
+    h('fieldset',{},h('legend',{},'Radio link'),h('p',{className:'small'},'Steps follow one another. If the total time is longer, they start again from step 1. The longest test is 7 days.'),...T.steps.map(stepForm),
+      h('button',{type:'button',className:'small',onclick:()=>{T.steps.push({seconds:60,to_drone:{...PERFECT},to_operator:{...PERFECT},linked:true});T.total=null;again()}},'Add a step'),
+      h('div',{id:'preview',style:'margin-top:12px'})),
+    h('fieldset',{},h('legend',{},"Operator's orders"),...T.orders.map(orderForm),
+      h('button',{type:'button',className:'small',onclick:()=>{T.orders.push({at:10,what:'goto',repeat:true,every:null,north:null,east:null});again()}},'Add an order')),
+    h('fieldset',{},h('legend',{},'Drone'),row(label('',tick(D,'timer'),' go home after a silence of'),time(D,'timeout')),
+      row(label('',tick(D,'link_check'),' smarter check: go home if fewer than'),number(D,'min_heard',{min:1}),'heartbeats arrive in',number(D,'window',{min:5}),'seconds'),
+      h('p',{className:'small'},'Switch both off for a drone that should finish its job alone.')),
+    h('fieldset',{},h('legend',{},'Pass rule'),row(label('Going home by itself',choice([['','is not judged'],['within','must happen within'],['never','must never happen']],R.home||'',v=>{R.home=v||null;R.home_s=v=='within'?R.home_s||30:null;again()})),
+        ...(R.home=='within'?[time(R,'home_s'),...(T.steps.length>1?[label('after the start of step',number(R,'from_step',{min:1}))]:[])]:[])),
+      row(label('Every order must work within',time(R,'order_s','not judged')),label('or within this much working link',time(R,'order_up_s','not judged'))),
+      row(label('and be confirmed within',time(R,'confirm_s','not judged')),label('Must land within, metres from home',number(R,'land_m',{empty:'not judged'}))),
+      h('p',{className:'small'},'"Working link" counts only the time the drone could hear the operator, so it stays fair when the link is random.')),
+    h('fieldset',{},h('legend',{},'Randomness'),row(label('',h('input',{type:'checkbox',checked:T.seed=='new',onchange:e=>{T.seed=e.target.checked?'new':1;again()}}),' different every time'),
+      T.seed=='new'?null:label('Seed (the same number repeats the same link)',number(T,'seed')),label('',tick(T,'stop_when_landed'),' end the test when the drone has landed'))),
+    h('p',{id:'error'}),row(h('button',{className:'main',id:'start'},'Start the flight'),h('button',{type:'button',onclick:save},'Save this test'),h('span',{className:'small',id:'saved'})));
+  if(SETUP.broken.length)form.append(h('p',{className:'small'},'These files in my_tests cannot be used: '+SETUP.broken.join('; ')))}
+let asked=0;
+async function preview(){const me=++asked,p=await post('/preview',clear());if(me!=asked||!$('preview'))return;$('error').textContent=p.error||'';$('start').disabled=!!p.error||!online||running();
+  const box=$('preview');box.replaceChildren();if(p.error)return;
+  const s=el('svg',{viewBox:'0 0 400 10',preserveAspectRatio:'none',role:'img','aria-label':'How the link will come and go during the test'});
+  p.columns.forEach((u,i)=>{s.append(el('rect',{x:i,y:0,width:1.05,height:10,fill:css.down}));if(u)s.append(el('rect',{x:i,y:0,width:1.05,height:10,fill:css.drone,opacity:u}))});
+  box.append(h('p',{className:'small'},`Preview, 0 to ${p.total}. Blue: link up, grey: down.`),s,h('p',{},h('b',{},`Average quality: ${p.name}, ${Math.round(p.quality*100)}%. `),`Longest silence about ${p.longest}. ${p.rule}`,T.seed=='new'?' This is only an example: every flight will differ.':''))}
+function surprise(){const pick=a=>a[Math.floor(Math.random()*a.length)],names=Object.keys(SETUP.qualities).slice(0,-1),n=pick(names),minutes=pick([5,10,20,30]);
+  const w={...PERFECT,quality:SETUP.qualities[n],swing:pick([30,60,120,300]),loss:pick([0,.1,.2,.3]),delay:pick([0,.5,1,2])};
+  choose({title:'Surprise: '+n+' link',start:'air',total:null,steps:[{seconds:minutes*60,to_drone:w,to_operator:copy(w)}],orders:[{at:20,what:'goto',repeat:true,every:pick([60,120]),north:null,east:null}],
+    drone:{timer:false,timeout:5,link_check:false,window:20,min_heard:7},rule:{home:'never',home_s:null,from_step:1,order_s:null,order_up_s:10,confirm_s:null,land_m:null},stop_when_landed:false,seed:1+Math.floor(Math.random()*999999)})}
+async function save(){const r=await post('/save',clear());$('error').textContent=r.error||'';if(r.error)return;
+  SETUP.tests=SETUP.tests.filter(t=>!(t.own&&t.key==r.ok)).concat({key:r.ok,own:true,test:clear()});draw();$('saved').textContent='Saved as my_tests/'+r.ok+'.json'}
+if(!tape){draw=setupForm;$('setup').hidden=false;$('setup').onsubmit=async e=>{e.preventDefault();$('start').disabled=true;const r=await post('/start',clear());if(r.error)$('error').textContent=r.error;scrollTo(0,0)};
+  const hand={way:{...PERFECT,quality:.3}},drawHand=()=>$('handway').replaceChildren(wayForm(hand.way,drawHand));drawHand();
+  $('hand').onsubmit=async e=>{e.preventDefault();const r=await post('/link',{to_drone:hand.way});$('handnote').textContent=r.error||(r.ok?'Done. This flight has no pass or fail now.':'You can change the link once the test has begun.')}}
 
 /* --- map --- */
-let path,ghost,plane,gap;
-function buildMap(){const m=$('map');m.replaceChildren();
-  for(let e=0;e<=800;e+=200)m.append(el('line',{class:'grid',x1:e,x2:e,y1:-440,y2:30}),el('text',{class:'axis',x:e,y:50,'text-anchor':'middle'},e+' m'));
-  for(let n=0;n<=400;n+=200)m.append(el('line',{class:'grid',x1:-30,x2:850,y1:-n,y2:-n}));
-  m.append(el('polyline',{points:[[0,0],...SETUP.route].map(([n,e])=>e+','+-n).join(' '),fill:'none',stroke:css.ink2,'stroke-width':2,'stroke-dasharray':'7 7'}));
-  m.append(el('circle',{cx:0,cy:0,r:SETUP.spoil_at,fill:'none',stroke:css.ink2,'stroke-dasharray':'2 5'}),el('text',{class:'axis',x:74,y:-80},'link goes bad here'));
-  path=el('polyline',{fill:'none',stroke:css.drone,'stroke-width':4,'stroke-linejoin':'round'});
-  gap=el('line',{stroke:css.screen,'stroke-width':2,'stroke-dasharray':'3 4',visibility:'hidden'});
-  ghost=el('circle',{r:11,fill:'var(--bg)',stroke:css.screen,'stroke-width':4,visibility:'hidden'});
-  plane=el('circle',{r:9,fill:css.drone,stroke:'var(--bg)','stroke-width':2,visibility:'hidden'});
-  m.append(path,gap,ghost,plane,el('path',{d:'M-9 9V-3L0 -12L9 -3V9Z',fill:css.ink}),el('text',{x:-16,y:5,'text-anchor':'end'},'Home'))}
-function drawMap(){const p=f.drone.at(-1);if(!p)return;
-  path.setAttribute('points',f.drone.map(q=>q.e+','+-q.n).join(' '));
+let path,ghost,plane,gap,mark,view=null;
+function buildMap(b){view=b;const m=$('map'),w=b[1]-b[0],k=w/940,size=`font-size:${14*k}px`;m.replaceChildren();m.setAttribute('viewBox',[b[0],-b[3],w,b[3]-b[2]].join(' '));
+  const step=[200,500,1000,2000].find(v=>w/v<=6)||5000;
+  for(let e=Math.ceil(b[0]/step)*step;e<=b[1];e+=step)m.append(el('line',{class:'grid',x1:e,x2:e,y1:-b[3],y2:-b[2],'stroke-width':k}),el('text',{x:e+4*k,y:-b[2]-6*k,style:`${size};fill:var(--ink2)`},e+' m'));
+  for(let n=Math.ceil(b[2]/step)*step;n<=b[3];n+=step)m.append(el('line',{class:'grid',x1:b[0],x2:b[1],y1:-n,y2:-n,'stroke-width':k}));
+  m.append(el('polyline',{points:[[0,0],...SETUP.route].map(([n,e])=>e+','+-n).join(' '),fill:'none',stroke:css.ink2,'stroke-width':2*k,'stroke-dasharray':`${7*k} ${7*k}`}));
+  path=el('polyline',{fill:'none',stroke:css.drone,'stroke-width':4*k,'stroke-linejoin':'round'});
+  gap=el('line',{stroke:css.screen,'stroke-width':2*k,'stroke-dasharray':`${3*k} ${4*k}`,visibility:'hidden'});
+  ghost=el('circle',{r:11*k,fill:'var(--bg)',stroke:css.screen,'stroke-width':4*k,visibility:'hidden'});
+  plane=el('circle',{r:9*k,fill:css.drone,stroke:'var(--bg)','stroke-width':2*k,visibility:'hidden'});
+  mark=el('path',{d:`M${-10*k} 0H${10*k}M0 ${-10*k}V${10*k}`,stroke:css.ink,'stroke-width':3*k,visibility:'hidden'});
+  m.append(path,mark,gap,ghost,plane,el('path',{d:'M-9 9V-3L0 -12L9 -3V9Z',fill:css.ink,transform:`scale(${k})`}),el('text',{x:-16*k,y:5*k,'text-anchor':'end',style:size},'Home'))}
+function drawMap(){const pts=[[0,0],...SETUP.route,...(f.target?[f.target]:[]),...f.drone.map(p=>[p.n,p.e])],v=view||[Infinity,-Infinity,Infinity,-Infinity];
+  const grow=[Math.min(...pts.map(p=>p[1])),Math.max(...pts.map(p=>p[1])),Math.min(...pts.map(p=>p[0])),Math.max(...pts.map(p=>p[0]))];
+  if(!view||grow[0]<v[0]+20||grow[1]>v[1]-20||grow[2]<v[2]+20||grow[3]>v[3]-20){const pad=.08*Math.max(grow[1]-grow[0],grow[3]-grow[2]);buildMap([grow[0]-pad,grow[1]+pad,grow[2]-pad,grow[3]+pad])}
+  const p=f.drone.at(-1);if(f.target){mark.setAttribute('transform',`translate(${f.target[1]} ${-f.target[0]})`);mark.setAttribute('visibility','visible')}
+  if(!p)return;path.setAttribute('points',f.drone.slice(-1500).map(q=>q.e+','+-q.n).join(' '));
   plane.setAttribute('cx',p.e);plane.setAttribute('cy',-p.n);plane.setAttribute('visibility','visible');
   const s=f.screen;if(!s)return;ghost.setAttribute('cx',s.e);ghost.setAttribute('cy',-s.n);ghost.setAttribute('visibility','visible');
   gap.setAttribute('x1',s.e);gap.setAttribute('y1',-s.n);gap.setAttribute('x2',p.e);gap.setAttribute('y2',-p.n);gap.setAttribute('visibility','visible')}
 
 /* --- chart --- */
-const L=70,R=1066,T=24,B=170;let drawn=0,scale=null;
-function drawPlot(){const s=$('plot'),air=f.drone.findIndex(p=>p.alt>1);s.replaceChildren();scale=null;
-  if(air<0){s.append(el('text',{class:'axis',x:540,y:110,'text-anchor':'middle'},'The line starts when the drone takes off'));return}
-  const pts=f.drone.slice(air),a=pts[0].t,last=pts.at(-1).t,b=Math.max(last,(f.spoiled??a+15)+60),top=Math.max(150,...pts.map(p=>p.d))*1.1;
-  const x=t=>L+(R-L)*(t-a)/(b-a),y=d=>B-(B-T)*d/top,zero=f.spoiled??a;scale={x,a,b,pts};
-  const step=[50,100,200,500].find(v=>top/v<=5)||500;for(let d=0;d<=top;d+=step)s.append(el('line',{class:'grid',x1:L,x2:R,y1:y(d),y2:y(d)}),el('text',{class:'axis',x:L-8,y:y(d)+4,'text-anchor':'end'},d+' m'));
-  const ts=(b-a)>130?30:10;if(f.spoiled!=null)for(let t=Math.ceil((a-zero)/ts)*ts;zero+t<=b;t+=ts)s.append(el('text',{class:'axis',x:x(zero+t),y:262,'text-anchor':'middle'},t+' s'));
-  let from=a,up=linkUp(a);s.append(el('text',{class:'axis',x:L-8,y:204,'text-anchor':'end'},'Link'),el('text',{class:'axis',x:L-8,y:234,'text-anchor':'end'},'Heartbeats'));
-  const band=(p,q,u)=>s.append(el('rect',{x:x(p),y:194,width:Math.max(1,x(q)-x(p)-1),height:12,rx:2,fill:u?css.drone:css.down}));
-  for(let t=a;t<=last;t+=.05){const u=linkUp(t);if(u!=up){band(from,t,up);from=t;up=u}}band(from,last,up);
-  f.beats.forEach(q=>{if(q.t<a)return;const c=x(q.t);s.append(q.lost?el('path',{d:`M${c-3} 227l6 6m0 -6l-6 6`,stroke:css.bad,'stroke-width':2}):el('circle',{cx:c,cy:230,r:3.5,fill:css.drone}))});
+const L=84,R=1066,Y0=24,B=170;let drawn=0,scale=null;
+function allBands(until){const l=f.link;return l&&until>l.t?[...f.bands,{t:l.t,long:until-l.t,up:(until-l.t)*l.up,good:(until-l.t)*l.up*(1-l.loss)}]:f.bands}
+function shares(bands,a,b,n){const out=[];let i=0;for(let c=0;c<n;c++){const p=a+(b-a)*c/n,q=a+(b-a)*(c+1)/n;let up=0,sec=0;
+  while(i<bands.length&&bands[i].t+bands[i].long<=p)i++;
+  for(let j=i;j<bands.length&&bands[j].t<q;j++){const x=bands[j],part=Math.min(q,x.t+x.long)-Math.max(p,x.t);if(part>0){sec+=part;up+=part*x.up/x.long}}out.push(sec?up/sec:null)}return out}
+function drawPlot(){const s=$('plot');let air=f.drone.findIndex(p=>p.alt>1);if(f.test?.start=='ground'&&f.spoiled!=null)air=Math.max(0,f.drone.findIndex(p=>p.t>=f.spoiled-10));s.replaceChildren();scale=null;
+  if(air<0||!f.drone.length){s.append(el('text',{class:'axis',x:540,y:110,'text-anchor':'middle'},'The line starts when the drone takes off'));return}
+  const pts=f.drone.slice(air),a=pts[0].t,last=pts.at(-1).t,b=Math.max(last,Math.min((f.spoiled??a+15)+(f.test.total||60),last+60)),top=Math.max(150,...pts.map(p=>p.d))*1.1;
+  const x=t=>L+(R-L)*(t-a)/(b-a),y=d=>B-(B-Y0)*d/top,zero=f.spoiled??a;scale={x,a,b,pts};
+  const step=[50,100,200,500].find(v=>top/v<=5)||1000;for(let d=0;d<=top;d+=step)s.append(el('line',{class:'grid',x1:L,x2:R,y1:y(d),y2:y(d)}),el('text',{class:'axis',x:L-8,y:y(d)+4,'text-anchor':'end'},d+' m'));
+  const ts=[10,20,30,60,120,300,600,1800,3600,7200,21600,43200].find(v=>(b-a)/v<=9)||86400;if(f.spoiled!=null)for(let t=Math.ceil((a-zero)/ts)*ts;zero+t<=b;t+=ts)s.append(el('text',{class:'axis',x:x(zero+t),y:262,'text-anchor':'middle'},length(t)));
+  s.append(el('text',{class:'axis',x:L-8,y:204,'text-anchor':'end'},'Link'),el('text',{class:'axis',x:L-8,y:234,'text-anchor':'end'},'Heartbeats'));
+  const n=Math.max(1,Math.round(x(last)-L)),up=shares(allBands(last),a,last,n).map(u=>u==null?1:Math.round(u*5)/5);
+  for(let i=0,j;i<n;i=j){for(j=i+1;j<n&&up[j]==up[i];)j++;s.append(el('rect',{x:L+i,y:194,width:j-i,height:12,fill:css.down}));if(up[i])s.append(el('rect',{x:L+i,y:194,width:j-i,height:12,fill:css.drone,opacity:up[i]}))}
+  const shown=f.beats.filter(q=>q.t>=a),grouped=shown.length>150||shown.some(q=>q.sent>1);
+  shown.forEach((q,i)=>{const c=x(q.t);if(grouped){const w=Math.max(.8,x(shown[i+1]?.t??last)-c),o={x:c,y:224,width:w,height:12};s.append(el('rect',{...o,fill:css.bad}),el('rect',{...o,fill:css.drone,opacity:1-q.lost/q.sent}))}
+    else s.append(q.lost?el('path',{d:`M${c-3} 227l6 6m0 -6l-6 6`,stroke:css.bad,'stroke-width':2}):el('circle',{cx:c,cy:230,r:3.5,fill:css.drone}))});
   s.append(el('polyline',{points:pts.map(p=>x(p.t).toFixed(1)+','+y(p.d).toFixed(1)).join(' '),fill:'none',stroke:css.drone,'stroke-width':2,'stroke-linejoin':'round'}));
-  let edge=-99,row=0;[[f.spoiled,'Link goes bad'],[f.rtl,'Goes home'],[f.landed,'Landed']].forEach(([t,name])=>{if(t==null)return;const c=x(t);row=c<edge?row+1:0;edge=c+100;
-    s.append(el('line',{x1:c,x2:c,y1:4,y2:B,stroke:css.ink2,'stroke-dasharray':'3 3'}),el('text',{x:c+(c>980?-5:5),y:14+row*15,'text-anchor':c>980?'end':'start',style:'font-size:12px'},name))});
-}
+  let edge=-99,line=0;[[f.spoiled,'Test begins'],[f.home,'Goes home'],[f.landed,'Landed']].forEach(([t,name])=>{if(t==null)return;const c=x(t);line=c<edge?line+1:0;edge=c+100;
+    s.append(el('line',{x1:c,x2:c,y1:4,y2:B,stroke:css.ink2,'stroke-dasharray':'3 3'}),el('text',{x:c+(c>980?-5:5),y:14+line*15,'text-anchor':c>980?'end':'start',style:'font-size:12px'},name))})}
 $('chart').onmousemove=e=>{if(!scale)return;const box=$('plot').getBoundingClientRect(),k=box.width/1080,t=scale.a+((e.clientX-box.left)/k-L)/(R-L)*(scale.b-scale.a);
-  const p=scale.pts.reduce((m,q)=>Math.abs(q.t-t)<Math.abs(m.t-t)?q:m),tip=$('tip');tip.hidden=false;
-  tip.textContent=`${f.spoiled==null?'':rel(p.t)+' · '}${Math.round(p.d)} m from home · ${Math.round(p.alt)} m high · link ${linkUp(p.t)?'up':'down'}`;
+  const p=scale.pts.reduce((m,q)=>Math.abs(q.t-t)<Math.abs(m.t-t)?q:m),tip=$('tip'),u=shares(allBands(p.t+.1),p.t,p.t+.1,1)[0];tip.hidden=false;
+  tip.textContent=`${f.spoiled==null?'':rel(p.t)+' · '}${Math.round(p.d)} m from home · ${Math.round(p.alt)} m high`+(u==null?'':u>=1?' · link up':u<=0?' · link down':` · link up ${Math.round(u*100)}% of this time`);
   tip.style.left=Math.min(scale.x(p.t)*k+10,box.width-tip.offsetWidth)+'px'};
 $('chart').onmouseleave=()=>$('tip').hidden=true;
 
 /* --- words and numbers --- */
-const DOING={AUTO:'Flying the route',RTL:'Going home',LAND:'Landing',GUIDED:'Guided by the operator'};
-function headline(){const h=(text,sub,cls)=>{if($('headline').textContent!=text)$('headline').textContent=text;$('sub').textContent=sub;$('now').className='now '+(cls||'')};
+const DOING={AUTO:'Flying the route',RTL:'Going home',LAND:'Landing',GUIDED:'Flying to the new target'};
+const doing=()=>!f.armed?(f.landed?'Landed, motors off':'On the ground, motors off'):DOING[f.mode]||f.mode;
+const linkText=()=>{const l=f.link;return !l?'–':!l.up?'down':l.loss||l.delay?['up',l.loss?`${Math.round(l.loss*100)}% lost`:'',l.delay?`${length(l.delay)} late`:''].filter(Boolean).join(', '):'up'};
+function headline(){const head=(text,sub,cls)=>{if($('headline').textContent!=text)$('headline').textContent=text;$('sub').textContent=sub;$('now').className='now '+(cls||'')};
   const r=f.result;
-  if(!online)return h('Not connected','The program is not running. Start it again with: .venv/bin/python -m badlink.live','bad');
-  if(!f.sc)return h('Choose a test and press Start','The drone needs about a minute to start up and take off.');
-  if(r)return h({PASS:'✓ Pass: the drone reacted safely',FAIL:'✕ Fail: the drone broke the safety rule',ERROR:'The test could not finish',STOPPED:'Flight stopped'}[r.status],f.sc.title,r.status=='PASS'?'good':r.status=='STOPPED'?'':'bad');
-  if(f.spoiled==null)return h(tape?'Flying the route. The link is still perfect':f.phase,'Next: '+f.sc.title);
-  const since=`${Math.floor(clock()-f.spoiled)} s since the link went bad. Rule: ${f.sc.rule}`;
-  if(f.landed)return h('The drone has landed',since,'good');
-  if(f.rtl)return h('The drone is going home',since,'good');
-  h('The link is bad, and the drone keeps flying its route',since,'bad')}
-function slow(){headline();if(!tape){$('start').disabled=!online||!!running();$('stop').disabled=!running();$('scenario').disabled=$('check').disabled=!!running()}
-  const p=f.drone.at(-1);$('mode').textContent=!p?'–':!f.armed?'Motors off':DOING[f.mode]||f.mode;
+  if(!online)return head('Not connected','The program is not running. Start it again with: .venv/bin/python -m badlink.live','bad');
+  if(!f.test)return head('Set up a test and press Start','The drone needs about a minute to start up and take off.');
+  if(r)return head({PASS:'✓ Pass: the drone kept to the rule',FAIL:'✕ Fail: the drone broke the rule',ERROR:'The test could not finish',STOPPED:'Flight stopped',OBSERVED:'Flight finished, no pass or fail'}[r.status],f.test.title,{PASS:'good',FAIL:'bad',ERROR:'bad'}[r.status]);
+  if(f.spoiled==null)return head(tape?'Flying the route. The link is still perfect':f.phase,'Next: '+f.test.title);
+  head(doing()+'. Link: '+linkText(),`${length(Math.floor(clock()-f.spoiled))} of ${length(f.test.total)}${f.test.steps.length>1&&f.step!=null&&!f.hand?', step '+(f.step+1):''}. ${f.rule}`,f.link&&!f.link.up?'bad':'good')}
+function slow(){headline();if(!tape){$('stop').hidden=!running();if(!running())$('stop').disabled=false;$('hand').hidden=!running()||f.spoiled==null;if($('start'))$('start').disabled=!online||!!running()||!!$('error').textContent}
+  const p=f.drone.at(-1);$('mode').textContent=p?doing():'–';$('linknow').textContent=linkText();
   $('dist').textContent=p?Math.round(p.d)+' m':'–';$('alt').textContent=p?Math.round(Math.max(0,p.alt))+' m':'–';
-  if(performance.now()-drawn>200||f.result){drawn=performance.now();drawMap();drawPlot()}}
+  if(performance.now()-drawn>(f.drone.length>1500?1000:200)||f.result&&drawn!=1/0){drawn=f.result?1/0:performance.now();drawMap();drawPlot();
+    const bands=f.spoiled==null?[]:allBands(clock()).filter(b=>b.t>=f.spoiled-.01),sum=k=>bands.reduce((n,b)=>n+b[k],0),all=sum('long');$('avg').textContent=all?`${quality(sum('good')/all)}, ${Math.round(sum('good')/all*100)}%`:'–'}}
 
-function gauges(){const c=SETUP.check,on=f.sc&&f.arrived.length&&!f.result,t=clock();
-  if(!on){if(!f.sc||!f.arrived.length){$('silence').textContent=$('heard').textContent='–';$('bar1').firstChild.style.width=$('bar2').firstChild.style.width='0'}}
-  else{const quiet=Math.max(0,t-f.arrived.at(-1));$('silence').textContent=quiet.toFixed(1)+' s';
-    $('bar1').firstChild.style.width=Math.min(100,quiet/SETUP.timeout*100)+'%';$('bar1').classList.toggle('alarm',quiet>=SETUP.timeout);
-    let n=0,prev=-Infinity;f.arrived.forEach(q=>{if(q>t-c.window&&q-prev>=c.spacing){n++;prev=q}});
-    $('heard').textContent=`${n} of about ${c.window}`;$('bar2').firstChild.style.width=Math.min(100,n/c.window*100)+'%';$('bar2').classList.toggle('alarm',n<c.min&&f.spoiled!=null);
-    const p=f.drone.at(-1),s=f.screen;$('age').textContent=!p||!s?'–':Math.max(0,p.clock+(t-p.t)-s.clock).toFixed(1)+' s old'}
-  $('bar2').lastChild.style.left=c.min/c.window*100+'%';
-  $('g2').style.opacity=f.check?1:.45;$('note1').textContent=`Goes home after ${SETUP.timeout} s of silence. Any heartbeat restarts it.`;
-  $('note2').textContent=f.check?`Goes home below ${c.min} heartbeats in the last ${c.window} s (the mark on the bar).`:'Switched off for this flight.'}
+function gauges(){const D=(f.test||T||{}).drone;if(!D)return;const on=f.test&&f.arrived.length&&!f.result,t=clock();
+  if(!on){if(!f.test||!f.arrived.length){$('silence').textContent=$('heard').textContent='–';$('bar1').firstChild.style.width=$('bar2').firstChild.style.width='0'}}
+  else{const quiet=Math.max(0,t-f.arrived.at(-1));$('silence').textContent=length(quiet);
+    $('bar1').firstChild.style.width=Math.min(100,quiet/D.timeout*100)+'%';$('bar1').classList.toggle('alarm',quiet>=D.timeout);
+    let n=0,prev=-Infinity;f.arrived.forEach(q=>{if(q>t-D.window&&q-prev>=SETUP.spacing){n++;prev=q}});
+    $('heard').textContent=`${n} of about ${D.window}`;$('bar2').firstChild.style.width=Math.min(100,n/D.window*100)+'%';$('bar2').classList.toggle('alarm',n<D.min_heard&&f.spoiled!=null);
+    const p=f.drone.at(-1),s=f.screen;$('age').textContent=!p||!s?'–':length(Math.max(0,p.clock+(t-p.t)-s.clock))+' old'}
+  $('bar2').lastChild.style.left=D.min_heard/D.window*100+'%';
+  $('g1').style.opacity=D.timer?1:.45;$('g2').style.opacity=D.link_check?1:.45;
+  $('note1').textContent=D.timer?`Goes home after ${length(D.timeout)} of silence. Any heartbeat restarts it.`:'Switched off for this flight.';
+  $('note2').textContent=D.link_check?`Goes home below ${D.min_heard} heartbeats in the last ${D.window} s (the mark on the bar).`:'Switched off for this flight.'}
 
 /* --- moving messages --- */
-function strip(){const g=$('dots'),t=clock(),s=f.sc,bad=f.spoiled!=null,up=linkUp(t);g.replaceChildren();
-  $('linkname').textContent=!s||f.result?'Radio link':!bad?'Radio link: perfect':!up?'Radio link: down':s.loss?`Radio link: loses ${s.loss*100}%`:s.delay?`Radio link: ${s.delay} s late`:'Radio link: up';
-  $('linkbox').style.stroke=bad&&!f.result?(up&&!s.loss&&!s.delay?css.drone:css.bad):'';
+function strip(){const g=$('dots'),t=clock(),bad=f.spoiled!=null&&!f.result,l=f.link;g.replaceChildren();
+  $('linkname').textContent=bad&&l?'Radio link: '+linkText():f.test&&!f.result?'Radio link: perfect':'Radio link';
+  $('linkbox').style.stroke=bad&&l?(l.up&&!l.loss&&!l.delay?css.drone:css.bad):'';
   if(f.result)return;
-  for(const m of f.msgs){const age=t-m.t,late=bad&&m.t>=f.spoiled?s.delay:0,hold=Math.max(.15,late),up=m.what=='beat'||m.what=='order';let q,o=1;
-    if(age<0)continue;
-    if(m.lost){if(age>1.6)continue;q=age<.4?age/.4*350:350;if(age>.4)o=1-(age-.4)/1.2}
-    else if(age<.4)q=age/.4*250;else if(age<.4+hold)q=250+(age-.4)/hold*200;else if(age<.8+hold)q=450+(age-.4-hold)/.4*250;else continue;
+  for(const m of f.msgs.values()){const age=t-m.t,up=m.what=='beat'||m.what=='order';let q,o=1;
+    if(age<0)continue;const out=m.arr==null?Infinity:Math.max(.55,m.arr-m.t+.4);
+    if(m.lost){if(age>1.6){f.msgs.delete(m.id);continue}q=age<.4?age/.4*350:350;if(age>.4)o=1-(age-.4)/1.2}
+    else if(age<.4)q=age/.4*250;else if(age<out)q=out==Infinity?250+200*(1-Math.exp(-(age-.4)/2)):Math.min(450,250+200*(age-.4)/(out-.4));
+    else if(age<out+.4)q=450+(age-out)/.4*250;else{f.msgs.delete(m.id);continue}
     const x=up?150+q:850-q,y=up?62:116,col=up?css.drone:css.screen;
     if(m.lost&&age>.4)g.append(el('path',{d:`M${x-6} ${y-6}l12 12m0 -12l-12 12`,stroke:css.bad,'stroke-width':3,opacity:o}));
     else if(m.what=='order'||m.what=='answer')g.append(el('rect',{x:x-12,y:y-7,width:24,height:14,rx:3,fill:col}));
@@ -211,22 +313,22 @@ function frame(){if(tape)roll();strip();gauges();requestAnimationFrame(frame)}
 /* --- replay of a recorded flight --- */
 let rolled=performance.now();
 function feed(t){let any=false;while(tape.next<tape.events.length&&tape.events[tape.next].t<=t){take(tape.events[tape.next++]);any=true}return any}
-function seek(t){if(t<tape.at||!f.sc){reset();tape.next=0}tape.at=t;feed(t);drawn=-1e9;slow()}
+function seek(t){if(t<tape.at||!f.test){reset();tape.next=0}tape.at=t;feed(t);drawn=-1e9;slow()}
 function roll(){const t=performance.now(),dt=Math.min(.25,(t-rolled)/1000);rolled=t;if(!tape.events.length)return;
   if(tape.playing){tape.at=Math.min(tape.to,tape.at+dt*$('speed').value);if(feed(tape.at))slow();if(tape.at>=tape.to)tape.playing=false}
   const label=tape.playing?'Pause':tape.at>=tape.to?'Play again':'Play';if($('play').textContent!=label)$('play').textContent=label;
-  $('seek').value=tape.at-tape.from;$('time').textContent=tape.at.toFixed(1)+' s'}
-async function load(){const r=SETUP.recordings.find(r=>r.file==$('scenario').value)||SETUP.recordings[0];tape.events=[];
-  try{const answer=await fetch('recordings/'+r.file+'.json');if(!answer.ok)throw 0;const events=await answer.json();if($('scenario').value!=r.file)return;
+  $('seek').value=tape.at-tape.from;$('time').textContent=length(tape.at)}
+async function load(){const r=SETUP.recordings.find(r=>r.file==$('recording').value)||SETUP.recordings[0];tape.events=[];
+  try{const answer=await fetch('recordings/'+r.file+'.json');if(!answer.ok)throw 0;const events=await answer.json();if($('recording').value!=r.file)return;
     Object.assign(tape,{events,from:Math.max(events[0].t,-10),to:events.at(-1).t});online=true}
   catch{$('headline').textContent='The recording could not be loaded';$('sub').textContent='Check your connection and reload the page.';return}
   $('seek').max=tape.to-tape.from;$('report').href='recordings/'+r.file+'.html';$('about').textContent='A recording of a simulated flight, '+r.date+'. The drone runs real ArduPilot code; there is no real drone or radio. '+r.about;
   tape.at=Infinity;seek(tape.from);tape.playing=true;history.replaceState(null,'','#'+r.file)}
-if(tape){document.title=$('title').textContent='Bad link: recorded flights';$('checklabel').hidden=$('start').hidden=$('stop').hidden=true;$('player').hidden=false;
-  SETUP.recordings.forEach(r=>$('scenario').append(new Option(r.title,r.file)));const wanted=location.hash.slice(1);
-  $('scenario').value=SETUP.recordings.some(r=>r.file==wanted)?wanted:SETUP.recordings[0].file;$('scenario').onchange=load;
+if(tape){document.title=$('title').textContent='Bad link: recorded flights';$('pick').hidden=$('player').hidden=false;
+  SETUP.recordings.forEach(r=>$('recording').append(new Option(r.title,r.file)));const wanted=location.hash.slice(1);
+  $('recording').value=SETUP.recordings.some(r=>r.file==wanted)?wanted:SETUP.recordings[0].file;$('recording').onchange=load;
   $('play').onclick=()=>{if(tape.at>=tape.to)seek(tape.from);tape.playing=!tape.playing};
   $('seek').oninput=()=>seek(tape.from+ +$('seek').value);load()}
-buildMap();if(!tape)slow();frame();
+if(!tape){choose(SETUP.tests.find(t=>t.key=='random_bad').test);slow()}else drawMap();frame();
 </script>
 </html>

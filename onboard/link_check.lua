@@ -17,8 +17,14 @@ local last_seen = 0
 local judge_from = nil     -- a full window must pass after this moment
 local returned = false     -- we sent the drone home and it is not flying a mission yet
 
+local announce_at = 0
+
 local function update()
   local now = millis():toint()
+  if now >= announce_at and now < 20000 then    -- repeated, in case nobody listens yet
+    gcs:send_text(6, "Link check: running")
+    announce_at = now + 2000
+  end
   local seen = gcs:last_seen():toint()
   if seen == 0 then        -- no operator has ever connected
     return update, EVERY_MS
@@ -37,8 +43,10 @@ local function update()
 
   local mode = vehicle:get_mode()
   if not arming:is_armed() or (mode ~= AUTO and mode ~= GUIDED) then
-    -- After a return, an operator who resumes the mission gets a full new window.
-    if returned then judge_from = now end
+    -- A new flight, or a mission resumed after a return, gets a full new window.
+    -- Without this, a drone that waited on the ground with a bad link would turn
+    -- back as soon as its motors start, even though the link is good again.
+    if returned or not arming:is_armed() then judge_from = now end
     return update, EVERY_MS
   end
   returned = false
@@ -46,11 +54,10 @@ local function update()
   if now - judge_from >= WINDOW_MS and #heard < MIN_HEARD then
     if vehicle:set_mode(RTL) then
       returned = true
-      gcs:send_text(2, string.format("Link check: %d/20 heartbeats, going home", #heard))
+      gcs:send_text(2, string.format("Link check: %d/%d heartbeats, going home", #heard, WINDOW_MS // 1000))
     end
   end
   return update, EVERY_MS
 end
 
-gcs:send_text(6, "Link check: running")
 return update()

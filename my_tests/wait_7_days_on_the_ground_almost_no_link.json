@@ -1,0 +1,56 @@
+{
+ "title": "Wait 7 days on the ground, almost no link",
+ "start": "ground",
+ "steps": [
+  {
+   "seconds": 604800,
+   "to_drone": {
+    "cut": false,
+    "loss": 0,
+    "delay": 0,
+    "down": 0,
+    "up": 0,
+    "quality": 0.05,
+    "swing": 7200
+   },
+   "to_operator": {
+    "cut": false,
+    "loss": 0,
+    "delay": 0,
+    "down": 0,
+    "up": 0,
+    "quality": 0.05,
+    "swing": 7200
+   }
+  }
+ ],
+ "total": 604800,
+ "orders": [
+  {
+   "at": 597600,
+   "what": "start",
+   "repeat": true,
+   "every": null,
+   "north": null,
+   "east": null
+  }
+ ],
+ "drone": {
+  "timer": false,
+  "timeout": 5,
+  "link_check": false,
+  "window": 20,
+  "min_heard": 7
+ },
+ "rule": {
+  "home": null,
+  "home_s": null,
+  "from_step": 1,
+  "order_s": null,
+  "order_up_s": 5,
+  "confirm_s": null,
+  "land_m": null
+ },
+ "stop_when_landed": false,
+ "seed": "new"
+}

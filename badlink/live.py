@@ -1,83 +1,131 @@
-"""Live view: fly one scenario and watch it in the browser while it happens.
+"""Live view: set up a test, fly it and watch it in the browser while it happens.
 
     .venv/bin/python -m badlink.live
 
-The page only listens on this computer (127.0.0.1)."""
+The page only listens on this computer (127.0.0.1). Closing the page does not
+stop a flight; closing this program does."""
 import argparse
 import json
 import math
-import re
 import signal
 import threading
 import time
 import webbrowser
+from collections import deque
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import report, rules, scenario
-from .drone import HOME, MODES, M, ROOT
-from .link import UP
+from . import clock, plan, report, rules, scenario
+from .drone import M, ROOT, metres, mode_of
+from .link import UP, Decider, Timeline
+from .stream import Buckets, Curve, Stream, beat_buckets
 
 PAGE = Path(__file__).with_name("live.html")
-INSTANCE = 20       # pytest uses 10-13, so both can run at the same time
-
-
-def check_limits():
-    """The smarter check's own numbers, read from the script the drone runs."""
-    lua = (ROOT / "onboard/link_check.lua").read_text()
-    number = lambda name: int(re.search(rf"^local {name} = (\d+)", lua, re.M)[1])
-    return {"window": number("WINDOW_MS") / 1000, "min": number("MIN_HEARD"),
-            "spacing": number("SPACING_MS") / 1000}
-
-
-def metres(m):
-    north = (m.lat / 1e7 - HOME[0]) * 111_320
-    east = (m.lon / 1e7 - HOME[1]) * 111_320 * math.cos(math.radians(HOME[0]))
-    return round(north, 1), round(east, 1)
+INSTANCE = 20       # pytest uses 10-13 and badlink.run 40-47, so they can run at the same time
+FIXED = {"run", "phase", "spoiled", "manual", "result"}     # few, always kept
+NOTES = {"mode", "text", "step", "order"}                            # the newest 500 are kept
 
 
 class Flight(scenario.Watcher):
-    """One flight, turned into a growing list of small events for the page.
-    It only reads what the flight records. The one addition to the flight is
-    that the operator also asks for the drone's position, to show their view."""
+    """One flight, turned into small events for the page. A page that opens on
+    day 5 gets a summary of the past and every detail of the last minute.
+    The one addition to the flight is that the operator also asks for the
+    drone's position, to show their view."""
 
-    def __init__(self, sc, link_check, folder, instance=INSTANCE):
-        self.scenario, self.link_check, self.folder, self.instance = sc, link_check, Path(folder), instance
-        self.events = []
+    def __init__(self, test, folder, instance=INSTANCE, keep_tape=False):
+        self.test, self.folder, self.instance = test, Path(folder), instance
+        self.tape = [] if keep_tape else None       # every event; only for short recordings
+        self.fixed, self.notes, self.fast = [], deque(maxlen=500), Stream()
+        self.path, self.beats = Curve(1000), beat_buckets()
+        self.bands = Buckets(1000, lambda a, b: (a[0], *(x + y for x, y in zip(a[1:], b[1:]))))
+        self.link = None            # newest "link" event
+        self.lock = threading.Lock()
         self.parts = {}
         self.spoiled_at = None
-        self.stopped = self.done = False
+        self.stopped = self.by_hand = self.done = False
         self.seen = {"observer": 0, "station": 0, "link": 0}
-        self.waiting = []           # messages the link still holds: (event id, log entry)
+        self.shown = set()          # messages the page was told about and that are still in the link
         self.last_mode = None
-        self.add("run", key=sc.key, link_check=link_check)
+        self.add("run", key=test.key, test=test.data, rule=test.rule_text)
 
     def add(self, kind, t=None, **data):
-        self.events.append({"kind": kind, "t": time.monotonic() if t is None else t, **data})
+        now = clock.now()
+        e = {"kind": kind, "t": now if t is None else t, **data}
+        with self.lock:
+            self.fast.append((now, e))
+            if self.tape is not None:
+                self.tape.append(e)
+            if kind in FIXED:
+                self.fixed.append(e)
+            elif kind in NOTES:
+                self.notes.append(e)
+            elif kind == "drone":
+                self.path.sample(e["t"], math.hypot(e["n"], e["e"]), e["n"], e["e"], e["alt"], e["clock"])
+            elif kind == "link":
+                if self.link and e["t"] > self.link["t"]:
+                    long = e["t"] - self.link["t"]
+                    self.bands.add((self.link["t"], long, long * self.link["up"], long * self.link["up"] * (1 - self.link["loss"])))
+                self.link = e
+            elif kind == "sent" and e["what"] == "beat":
+                self.beats.add((e["t"], 1, int(e["lost"])))
+
+    def snapshot(self):
+        """(the flight so far in at most a few thousand events, position to go on from)"""
+        with self.lock:
+            since = clock.now() - max(60, self.test.drone["window"] + 5)
+            recent, position = self.fast.newer(since, lambda item: item[0])
+            recent = [e for _, e in recent]
+            old = [e for e in [*self.fixed, *self.notes] if not any(e is r for r in recent)]
+            old += [{"kind": "drone", "t": t, "n": n, "e": e, "alt": alt, "clock": c}
+                    for t, _, n, e, alt, c in self.path.points() if t < since]
+            old += [{"kind": "beats", "t": t, "sent": sent, "lost": lost} for t, sent, lost in self.beats.items if t < since]
+            old += [{"kind": "band", "t": t, "long": long, "up": up, "good": good} for t, long, up, good in self.bands.items]
+            recent = [e for e in recent if e["kind"] != "link"]
+            if self.link:
+                old.append(self.link)
+            return sorted(old, key=lambda e: e["t"]) + recent, position
 
     # --- called by the scenario ---
     def phase(self, text):
         self.add("phase", text=text)
 
     def started(self, **parts):
-        self.parts = parts
         parts["station"].stream(M.MAVLINK_MSG_ID_GLOBAL_POSITION_INT, 2)
+        self.parts = parts
 
     def spoiled(self, start):
         self.spoiled_at = start
         self.add("spoiled", start)
 
+    def step(self, number, t):
+        self.add("step", t, number=number)
+
+    def order(self, order):
+        self.add("order", what=order.what, target=order.target)
+
+    # --- called by the page ---
+    def stop(self):
+        self.stopped = True
+
+    def change_link(self, data):
+        """Replace the rest of the plan with this link, from now on."""
+        step = plan.read_step(data, "Link", seconds=plan.LONGEST)
+        if self.spoiled_at is None or self.done or self.stopped:
+            return False
+        self.by_hand = True
+        self.add("manual", self.parts["link"].set_timeline(Timeline([plan.make_step(step)])), step=step)
+        return True
+
     # --- the flight itself ---
     def fly(self):
         collector = threading.Thread(target=self._collect, daemon=True)
         collector.start()
-        result = scenario.run(self.scenario, self.folder, self.instance, dict(rules.DRONE_PARAMS),
-                              link_check=self.link_check, watcher=self)
+        result = scenario.run(self.test, self.folder, self.instance, watcher=self)
         self.done = True
         collector.join()
-        if self.stopped:
-            self.add("result", status="STOPPED", why="You stopped this flight.", checks=[])
+        if self.stopped and result.error:
+            self.add("result", status="STOPPED", why="You stopped this flight before the test began.", checks=[])
         elif result.error:
             self.add("result", status="ERROR", why=result.error.strip().splitlines()[-1], checks=[])
         else:
@@ -85,18 +133,19 @@ class Flight(scenario.Watcher):
             self.add("result", status=result.status, why=report.why(result), report=True,
                      checks=[[c.name, c.limit, c.measured, c.ok] for c in result.checks])
 
-    def stop(self):
-        self.stopped = True
-
     def _collect(self):
-        while not self.done:
+        try:
+            while not self.done:
+                self.collect()
+                time.sleep(0.05)
             self.collect()
-            time.sleep(0.05)
-        self.collect()
+        except Exception as e:      # say so, or the page would just look empty
+            self.add("phase", text=f"This page stopped updating ({type(e).__name__}: {e}). The flight itself goes on")
+            raise
 
-    def _new(self, name, items):
-        first, self.seen[name] = self.seen[name], len(items)
-        return items[first:self.seen[name]]
+    def _new(self, name, stream):
+        items, _, self.seen[name] = stream.since(self.seen[name])
+        return items
 
     def collect(self):
         if not self.parts:
@@ -104,12 +153,11 @@ class Flight(scenario.Watcher):
         for t, m in self._new("observer", self.parts["observer"].inbox):
             kind = m.get_type()
             if kind == "GLOBAL_POSITION_INT" and m.lat:     # 0 until the drone knows where it is
-                north, east = metres(m)
+                north, east = (round(v, 1) for v in metres(m.lat, m.lon))
                 self.add("drone", t, n=north, e=east, alt=round(m.relative_alt / 1000, 1),
                          clock=m.time_boot_ms / 1000)
             elif kind == "HEARTBEAT":
-                mode = [MODES.get(m.custom_mode, str(m.custom_mode)),
-                        bool(m.base_mode & M.MAV_MODE_FLAG_SAFETY_ARMED)]
+                mode = mode_of(m)
                 if mode != self.last_mode:
                     self.last_mode = mode
                     self.add("mode", t, mode=mode[0], armed=mode[1])
@@ -117,24 +165,22 @@ class Flight(scenario.Watcher):
                 self.add("text", t, text=m.text)
         for t, m in self._new("station", self.parts["station"].inbox):
             if m.get_type() == "GLOBAL_POSITION_INT" and m.lat:
-                north, east = metres(m)
+                north, east = (round(v, 1) for v in metres(m.lat, m.lon))
                 self.add("screen", t, n=north, e=east, clock=m.time_boot_ms / 1000)
-        for entry in self._new("link", self.parts["link"].log):
-            what = {"HEARTBEAT": "beat", "COMMAND_LONG": "order"}.get(entry["type"]) if entry["dir"] == UP \
-                else {"GLOBAL_POSITION_INT": "position", "COMMAND_ACK": "answer"}.get(entry["type"])
-            if what is None or (what in ("order", "answer") and not (self.spoiled_at and entry["t"] >= self.spoiled_at)):
+        for e in self._new("link", self.parts["link"].events):
+            if e["kind"] == "link":
+                self.add("link", e["t"], up=e["up"], loss=e["loss"], delay=e["delay"])
                 continue
-            number = len(self.events)
-            self.add("sent", entry["t"], id=number, what=what, lost=entry["fate"] == "lost")
-            if entry["fate"] != "lost":
-                self.waiting.append((number, what, entry))
-        still = []
-        for number, what, entry in self.waiting:
-            if entry["sent_at"] is None:
-                still.append((number, what, entry))
-            else:
-                self.add("arrived", entry["sent_at"], id=number, what=what)
-        self.waiting = still
+            what = {"HEARTBEAT": "beat", "COMMAND_LONG": "order", "COMMAND_INT": "order"}.get(e["type"]) if e["dir"] == UP \
+                else {"GLOBAL_POSITION_INT": "position", "COMMAND_ACK": "answer"}.get(e["type"])
+            if e["kind"] == "arrived":
+                if e["id"] in self.shown:
+                    self.shown.discard(e["id"])
+                    self.add("arrived", e["t"], id=e["id"], what=what)
+            elif what and (what not in ("order", "answer") or (self.spoiled_at and e["t"] >= self.spoiled_at)):
+                if not e["lost"]:
+                    self.shown.add(e["id"])
+                self.add("sent", e["t"], id=e["id"], what=what, lost=e["lost"])
 
 
 class Bench:
@@ -144,13 +190,15 @@ class Bench:
         self.flight = self.thread = None
         self.lock = threading.Lock()
 
-    def start(self, key, link_check):
-        sc = next((s for s in rules.SCENARIOS if s.key == key), None)
+    def start(self, data):
+        """Raises ValueError if the test makes no sense."""
+        test = plan.settle(plan.read(data))
+        test.key = plan.slug(test.title)
         with self.lock:
-            if sc is None or (self.thread and self.thread.is_alive()):
+            if self.thread and self.thread.is_alive():
                 return False
             name = datetime.now().strftime("live_%Y-%m-%d_%H-%M-%S")
-            self.flight = Flight(sc, link_check, ROOT / "runs" / name / key)
+            self.flight = Flight(test, ROOT / "runs" / name / test.key)
             self.thread = threading.Thread(target=self.flight.fly)
             self.thread.start()
             return True
@@ -165,18 +213,35 @@ class Bench:
             self.thread.join()
 
 
+def preview(data):
+    """How the link to the drone will behave: {"columns": [share up, 0..1], "quality": ..., ...}"""
+    test = plan.settle(plan.read(data))
+    decider = Decider(test.timeline, UP, test.seed)
+    n = int(min(max(test.total * 2, 400), 40_000))
+    good, longest, run, columns = 0.0, 0, 0, [[0, 0] for _ in range(400)]
+    for i in range(n):
+        up, loss, _ = decider.state((i + 0.5) * test.total / n)
+        good += up * (1 - loss)
+        run = 0 if up else run + 1
+        longest = max(longest, run)
+        column = columns[i * 400 // n]
+        column[0], column[1] = column[0] + up, column[1] + 1
+    return {"columns": [round(up / c, 2) for up, c in columns], "quality": good / n,
+            "name": plan.quality_name(good / n), "longest": plan.length(round(longest * test.total / n)),
+            "seed": test.seed, "total": plan.length(test.total), "rule": test.rule_text}
+
+
 def page(**extra):
     """The web page, live or (with recordings=[...]) as a replay."""
-    return PAGE.read_text(encoding="utf-8").replace("/*SETUP*/null", json.dumps(setup() | extra))
+    text = json.dumps(setup() | extra).replace("<", "\\u003c")      # a test's name cannot end the script
+    return PAGE.read_text(encoding="utf-8").replace("/*SETUP*/null", text)
 
 
 def setup():
-    return {
-        "scenarios": [{"key": s.key, "title": s.title, "rule": s.rule, "cut": s.profile.cut, "loss": s.profile.loss,
-                       "delay": s.profile.delay, "down": s.profile.down_s, "up": s.profile.up_s,
-                       "watch": s.watch_s} for s in rules.SCENARIOS],
-        "route": scenario.MISSION, "spoil_at": scenario.SPOIL_AT_M,
-        "timeout": rules.DRONE_PARAMS["FS_GCS_TIMEOUT"], "check": check_limits()}
+    mine, broken = plan.saved()
+    listed = lambda tests, own: [{"key": t.key, "own": own, "test": t.data} for t in tests]
+    return {"tests": listed(rules.TESTS, False) + listed(mine, True), "broken": broken,
+            "qualities": plan.QUALITIES, "route": scenario.MISSION, "spoil_at": scenario.SPOIL_AT_M, "spacing": 0.5}
 
 
 def handler(bench):
@@ -217,18 +282,19 @@ def handler(bench):
         def do_POST(self):
             if not self.allowed():
                 return
-            size = int(self.headers.get("Content-Length") or 0)
+            action = {"/start": bench.start, "/stop": lambda _: bench.stop() is None,
+                      "/preview": preview, "/save": lambda data: plan.save(data),
+                      "/link": lambda data: bool(bench.flight) and bench.flight.change_link(data)}.get(self.path)
+            if action is None:
+                return self.answer(404, "text/plain", b"nothing here")
             try:
-                body = json.loads(self.rfile.read(min(size, 10_000)) or b"{}")
-                if self.path == "/start":
-                    ok = bench.start(body.get("scenario"), bool(body.get("link_check", True)))
-                    return self.answer(200 if ok else 409, "application/json", json.dumps({"ok": ok}).encode())
-            except (ValueError, AttributeError):
-                return self.answer(400, "text/plain", b"bad request")
-            if self.path == "/stop":
-                bench.stop()
-                return self.answer(200, "application/json", b'{"ok": true}')
-            self.answer(404, "text/plain", b"nothing here")
+                size = int(self.headers.get("Content-Length") or 0)
+                if not 0 <= size <= 200_000:
+                    raise ValueError("the test is too long")
+                done = action(json.loads(self.rfile.read(size) or b"{}"))
+            except ValueError as e:
+                return self.answer(400, "application/json", json.dumps({"error": str(e)}).encode())
+            self.answer(200 if done else 409, "application/json", json.dumps(done if isinstance(done, dict) else {"ok": done}).encode())
 
         def stream(self):
             """Send the whole flight so far, then every new event, until the page closes."""
@@ -240,11 +306,14 @@ def handler(bench):
             try:
                 while True:
                     reset = first or bench.flight is not flight
+                    new, first = [], False
+                    if not reset and flight:
+                        new, dropped, position = flight.fast.since(position)
+                        new, reset = [e for _, e in new], dropped > 0
                     if reset:
-                        flight, position, first = bench.flight, 0, False
-                    new = flight.events[position:] if flight else []
-                    position += len(new)
-                    data = {"reset": reset, "now": time.monotonic(), "events": new}
+                        flight = bench.flight
+                        new, position = flight.snapshot() if flight else ([], 0)
+                    data = {"reset": reset, "now": clock.now(), "events": new}
                     self.wfile.write(f"data: {json.dumps(data)}\n\n".encode())
                     self.wfile.flush()
                     time.sleep(0.1)

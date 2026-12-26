@@ -1,38 +1,46 @@
-"""Runs one scenario: take off, start the mission, spoil the link, watch, judge."""
-import time
+"""Runs one test: get the drone ready, follow the link's timeline, watch, judge."""
+import json
+import os
+import subprocess
+import sys
 import traceback
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import rules
-from .drone import M, Observer, Simulator, Station
-from .link import DOWN, UP, BadLink
+from . import clock, plan, rules
+from .drone import M, Observer, Simulator, Station, link_check_script
+from .link import BadLink, Timeline
+from .recorder import Recorder
 
-SPOIL_AT_M = 100        # spoil the link this far from home
+SPOIL_AT_M = 100        # tests in the air begin this far from home
 MISSION = [(400, 0), (400, 400), (0, 400), (0, 800), (400, 800)]
 ALTITUDE_M = 20
 
 
 @dataclass
 class Result:
-    scenario: rules.Scenario
+    test: plan.Test
     params: dict
-    link_check: bool = True
     checks: list = field(default_factory=list)
     facts: dict = field(default_factory=dict)
     timeline: dict = field(default_factory=dict)
+    by_hand: bool = False       # somebody changed the link during the flight
+    stopped: bool = False       # somebody ended it early
     error: str | None = None
 
     @property
     def status(self):
         if self.error:
             return "ERROR"
+        if self.by_hand or self.stopped or self.test.observed:
+            return "OBSERVED"
         return "PASS" if self.checks and all(c.ok for c in self.checks) else "FAIL"
 
 
 class Watcher:
     """Follows a flight while it happens. This one does nothing; see live.py."""
     stopped = False         # set to True to end the flight early
+    by_hand = False         # set to True when somebody changes the link
 
     def phase(self, text):
         """What the flight is doing now, in plain words."""
@@ -41,16 +49,37 @@ class Watcher:
         """The drone answers. parts: link, station, observer."""
 
     def spoiled(self, start):
-        """The link went bad at this time."""
+        """The link's timeline began at this time."""
+
+    def step(self, number, t):
+        """The link moved on to this step."""
+
+    def order(self, order):
+        """The operator gives this order for the first time."""
 
 
-def run(scenario, folder, instance, params, seed=1, link_check=True, watcher=None):
-    """Fly one scenario. link_check: also run onboard/link_check.lua on the drone."""
-    result = Result(scenario, params | {"SCR_ENABLE": int(link_check)}, link_check)
+class StayAwake:
+    """Asks the Mac not to fall asleep. Closing the lid still does it."""
+
+    def __init__(self):
+        self.process = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())]) \
+            if sys.platform == "darwin" else None
+
+    def close(self):
+        if self.process:
+            self.process.terminate()
+            self.process.wait()
+
+
+def run(test, folder, instance, extra_params=None, watcher=None, speed=1):
+    """Fly one test. extra_params: more ArduPilot settings, on top of the test's own.
+    speed: how many times faster than real time; the drone always starts in real time."""
+    test = plan.settle(test)
+    result = Result(test, test.params | (extra_params or {}))
     folder = Path(folder)
-    parts = []
+    parts, watcher = [], watcher or Watcher()
     try:
-        _fly(result, folder, instance, seed, parts, watcher or Watcher())
+        _fly(result, folder, instance, parts, watcher, speed)
     except Exception:
         result.error = traceback.format_exc()
     finally:
@@ -59,15 +88,24 @@ def run(scenario, folder, instance, params, seed=1, link_check=True, watcher=Non
                 part.close()
             except Exception:
                 result.error = (result.error or "") + traceback.format_exc()
+        clock.set_speed(1)
+        result.by_hand = watcher.by_hand
+    if folder.exists():
+        (folder / "result.json").write_text(json.dumps(
+            {"status": result.status, "test": test.data, "params": result.params, "error": result.error,
+             "checks": [asdict(c) for c in result.checks], "facts": result.facts}, indent=1))
     return result
 
 
-def _fly(result, folder, instance, seed, parts, watcher):
-    sc = result.scenario
+def _fly(result, folder, instance, parts, watcher, speed):
+    test = result.test
+    parts.append(StayAwake())
     watcher.phase("Starting the simulated drone")
-    sim = Simulator(folder, instance, result.params, result.link_check)
+    d = test.drone
+    script = link_check_script(d["window"], d["min_heard"]) if d["link_check"] else None
+    sim = Simulator(folder, instance, result.params, script)
     parts.append(sim)
-    link = BadLink(sim.station_port, folder / "messages.jsonl", seed)
+    link = BadLink(sim.station_port, folder / "messages.jsonl", test.seed)
     parts.append(link)
     station = Station(link.port)
     parts.append(station)
@@ -80,103 +118,85 @@ def _fly(result, folder, instance, seed, parts, watcher):
         sim.check_alive()
         if link.error:
             raise RuntimeError(f"link failed: {link.error}")
+        for client in (station, observer):
+            if not client.threads[0].is_alive():
+                raise RuntimeError("a connection to the drone failed")
 
-    # --- clean link: prepare and take off ---
+    # --- clean link: prepare ---
     station.must(station.wait({"HEARTBEAT"}, 0, 30), "no heartbeat from the drone")
     observer.start_streams()
+    if any(o.what == "goto" for o in test.orders):
+        observer.stream(M.MAVLINK_MSG_ID_POSITION_TARGET_GLOBAL_INT, 2)
     watcher.started(link=link, station=station, observer=observer)
     for name, value in result.params.items():
         actual = station.read_param(name)
-        if abs(actual - value) > 1e-4:
+        if abs(actual - value) > 1e-4 * max(1, abs(value)):
             raise RuntimeError(f"setup failed: {name} is {actual}, expected {value}")
-    if result.link_check:
+    if script:
         station.must(observer.wait({"STATUSTEXT"}, 0, 30, lambda m: m.text == "Link check: running"),
                      "the onboard link check did not start")
     healthy()
     watcher.phase("Sending the route to the drone")
     station.upload_mission(MISSION, ALTITUDE_M)
     watcher.phase("Waiting until the drone knows its position")
-    station.set_auto_and_arm(healthy)
-    watcher.phase("Taking off and starting the route. The link is still perfect")
-    end = time.monotonic() + 90
-    while True:
-        healthy()
-        position = observer.positions(time.monotonic() - 2)
-        if position and position[-1][2] >= SPOIL_AT_M:
-            break
-        if time.monotonic() > end:
-            raise RuntimeError(f"setup failed: the drone did not get {SPOIL_AT_M} m away")
-        time.sleep(0.1)
+    if test.start == "ground":
+        station.get_ready_on_the_ground(healthy)
+        ready = ("AUTO", False)
+        watcher.phase("The drone is ready and waits on the ground")
+    else:
+        station.set_auto_and_arm(healthy)
+        ready = ("AUTO", True)
+        watcher.phase("Taking off and starting the route. The link is still perfect")
+        end = clock.now() + 90
+        while (observer.distance() or 0) < SPOIL_AT_M:
+            healthy()
+            if clock.now() > end:
+                raise RuntimeError(f"setup failed: the drone did not get {SPOIL_AT_M} m away")
+            clock.sleep(0.1)
 
-    # Always spoil the link half a second after a heartbeat, so runs are comparable.
+    if speed != 1:
+        observer.set_speed(speed)
+        clock.set_speed(speed)
+
+    # Always begin half a second after a heartbeat, so runs are comparable.
     beat = station.last_beat
     while station.last_beat == beat:
         healthy()
-        time.sleep(0.005)
-    time.sleep(max(0, station.last_beat + 0.5 - time.monotonic()))
-    if observer.modes()[-1][1:] != ("AUTO", True):
-        raise RuntimeError("setup failed: the drone was not flying its mission")
-    start = link.set_profile(sc.profile)
+        clock.sleep(0.005)
+    clock.sleep(station.last_beat + 0.5 - clock.now())
+    if observer.mode() != ready:
+        raise RuntimeError(f"setup failed: the drone was not ready, it was in {observer.mode()}")
+    start = link.set_timeline(test.timeline)
+    recorder = Recorder(link, station, observer, folder, sim.process.pid, start, test.orders)
+    parts.append(recorder)
     watcher.spoiled(start)
 
-    # --- bad link: watch, and give the order if the scenario has one ---
-    first_order = last_order = confirmed = None
-    while time.monotonic() < start + sc.watch_s:
-        healthy()
-        now = time.monotonic()
-        if sc.command_at is not None and now >= start + sc.command_at:
-            if first_order and confirmed is None:
-                ack = station.wait({"COMMAND_ACK"}, first_order, 0,
-                                   lambda m: m.command == M.MAV_CMD_NAV_RETURN_TO_LAUNCH
-                                   and m.result == M.MAV_RESULT_ACCEPTED)
-                confirmed = ack[0] if ack else None
-            if first_order is None or (sc.retry and confirmed is None and now - last_order >= 1):
-                station.command(M.MAV_CMD_NAV_RETURN_TO_LAUNCH)
-                last_order = now
-                first_order = first_order or now
-        if sc.until_landed and not observer.modes()[-1][2]:
-            time.sleep(1)
+    # --- the test itself: watch, and give the orders ---
+    step = None
+    while (now := clock.now()) < start + test.total:
+        if watcher.stopped:
+            result.stopped = True
             break
-        time.sleep(0.05)
-    stop = time.monotonic()
+        healthy()
+        recorder.update()
+        number = test.timeline.at(now - start)[0]
+        if number != step and not watcher.by_hand:
+            step = number
+            watcher.step(number, now)
+        due = [o for o in recorder.orders if now >= start + o.order.at]
+        for o in due:       # a newer order replaces an older one that is still being repeated
+            if o.due(now, start) and (o.first is None or o is due[-1]):
+                if o.first is None:
+                    watcher.order(o.order)
+                station.order(o.order.what, o.order.target)
+                recorder.order_sent(o, now)
+        if test.stop_when_landed and recorder.landed is not None:
+            clock.sleep(1)
+            break
+        clock.sleep(0.05)
+    stop = clock.now()
+    recorder.update()
 
-    # --- facts ---
-    modes = observer.modes(start)
-    positions = observer.positions(start)
-    if len(positions) < 10 or stop - positions[-1][0] > 2:
-        raise RuntimeError("the observer lost the drone, results would be meaningless")
-    rtl = next((t for t, mode, _ in modes if mode == "RTL"), None)
-    disarmed = next((t for t, _, armed in modes if not armed), None)
-    texts = [(t - start, s) for t, s in observer.texts(start)]
-    trigger = next((s for t, s in texts if s.startswith(("GCS Failsafe", "Link check:"))), None)
-    beats = [e for e in list(link.log) if e["dir"] == UP and e["type"] == "HEARTBEAT" and e["t"] >= start - 2]
-    arrived = [e["sent_at"] for e in beats if e["fate"] == "delivered" and e["sent_at"] <= stop]
-    longest_gap = lambda until: max(b - a for a, b in zip(
-        [t for t in arrived if t <= until], [t for t in arrived if t <= until][1:] + [until]))
-    during = [e for e in list(link.log) if e["t"] >= start]
-    result.facts = f = {
-        "watched_s": stop - start,
-        "clock_ratio": (positions[-1][1] - positions[0][1]) / (positions[-1][0] - positions[0][0]),
-        "modes": list(dict.fromkeys(mode for _, mode, _ in modes)),
-        "rtl_s": rtl and rtl - start,
-        "trigger": trigger,
-        "rtl_before_command": bool(rtl and (first_order is None or rtl < first_order)),
-        "command_s": rtl - first_order if rtl and first_order and rtl >= first_order else None,
-        "confirm_s": confirmed and confirmed - first_order,
-        "order_at_s": first_order and first_order - start,
-        "disarmed_s": disarmed and disarmed - start,
-        "final_distance_m": positions[-1][2],
-        "max_distance_m": max(p[2] for p in positions),
-        "longest_heartbeat_gap_s": longest_gap(stop),
-        "gap_before_return_s": longest_gap(rtl or stop),
-        "messages": {d: {"sent": sum(e["dir"] == d for e in during),
-                         "lost": sum(e["dir"] == d and e["fate"] == "lost" for e in during)}
-                     for d in (UP, DOWN)},
-        "texts": texts,
-    }
-    result.checks = rules.judge(sc.key, f)
-    result.timeline = {
-        "positions": [(t - start, d, a) for t, _, d, a in positions],
-        "modes": [(t - start, mode if armed else "MOTORS OFF") for t, mode, armed in modes],
-        "heartbeats": [(e["t"] - start, e["fate"] != "lost") for e in beats if e["t"] >= start],
-    }
+    result.facts = recorder.facts(stop)
+    result.checks = rules.judge(test, result.facts)
+    result.timeline = recorder.timeline()

@@ -1,11 +1,11 @@
-"""The four bad-link scenarios, flown by real autopilot code in simulation."""
+"""The ready-made tests, flown by real autopilot code in simulation."""
 import pytest
 
 from badlink.report import why
-from badlink.rules import SCENARIOS
+from badlink.rules import READY
 
 
-@pytest.mark.parametrize("key", [s.key for s in SCENARIOS])
+@pytest.mark.parametrize("key", list(READY))
 def test_drone_reacts_safely(flights, key):
     result = flights[key]
     if result.error:

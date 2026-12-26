@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from badlink import report, rules, scenario
+from badlink import plan, report, rules, scenario
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -20,26 +20,23 @@ def pytest_addoption(parser):
 
 @pytest.fixture(scope="session")
 def flights(request):
-    """Flies all selected scenarios at the same time, one simulated drone each."""
+    """Flies all selected tests at the same time, one simulated drone each."""
     if not (ROOT / "sim/arducopter").exists():
         pytest.fail("sim/arducopter is missing, see README.md")
-    params = dict(rules.DRONE_PARAMS)
-    for item in request.config.getoption("--drone-param"):
-        name, value = item.split("=")
-        params[name] = float(value)
+    params = {name: float(value) for name, value in
+              (item.split("=") for item in request.config.getoption("--drone-param"))}
     wanted = {i.callspec.params["key"] for i in request.session.items if "flights" in i.fixturenames}
-    seed = request.config.getoption("--seed")
-    link_check = not request.config.getoption("--no-link-check")
-    chosen = [s for s in rules.SCENARIOS if s.key in wanted]
+    change = {"link_check": False} if request.config.getoption("--no-link-check") else {}
+    chosen = [plan.read(data | {"seed": request.config.getoption("--seed"), "drone": data.get("drone", {}) | change}, key) for key, data in rules.READY.items() if key in wanted]
     started = datetime.now()
     folder = ROOT / "runs" / started.strftime("%Y-%m-%d_%H-%M-%S")
     folder.mkdir(parents=True)
     with ThreadPoolExecutor(len(chosen)) as pool:
-        jobs = [pool.submit(scenario.run, s, folder / s.key, 10 + i, params, seed, link_check) for i, s in enumerate(chosen)]
+        jobs = [pool.submit(scenario.run, t, folder / t.key, 10 + i, params) for i, t in enumerate(chosen)]
         results = [j.result() for j in jobs]
     report.write(results, folder / "report.html", started)
     shutil.copy(folder / "report.html", ROOT / "report.html")
-    return {r.scenario.key: r for r in results}
+    return {r.test.key: r for r in results}
 
 
 def pytest_terminal_summary(terminalreporter):

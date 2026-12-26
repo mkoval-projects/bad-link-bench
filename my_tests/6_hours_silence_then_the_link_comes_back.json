@@ -1,0 +1,98 @@
+{
+ "title": "6 hours: silence, then the link comes back",
+ "start": "air",
+ "steps": [
+  {
+   "seconds": 7200,
+   "to_drone": {
+    "cut": false,
+    "loss": 0,
+    "delay": 0,
+    "down": 0,
+    "up": 0,
+    "quality": 0.05,
+    "swing": 1800
+   },
+   "to_operator": {
+    "cut": false,
+    "loss": 0,
+    "delay": 0,
+    "down": 0,
+    "up": 0,
+    "quality": 0.05,
+    "swing": 1800
+   }
+  },
+  {
+   "seconds": 3600,
+   "to_drone": {
+    "cut": true,
+    "loss": 0,
+    "delay": 0,
+    "down": 0,
+    "up": 0,
+    "quality": null,
+    "swing": 300
+   },
+   "to_operator": {
+    "cut": true,
+    "loss": 0,
+    "delay": 0,
+    "down": 0,
+    "up": 0,
+    "quality": null,
+    "swing": 300
+   }
+  },
+  {
+   "seconds": 10800,
+   "to_drone": {
+    "cut": false,
+    "loss": 0.3,
+    "delay": 2,
+    "down": 0,
+    "up": 0,
+    "quality": 0.6,
+    "swing": 900
+   },
+   "to_operator": {
+    "cut": false,
+    "loss": 0.3,
+    "delay": 2,
+    "down": 0,
+    "up": 0,
+    "quality": 0.6,
+    "swing": 900
+   }
+  }
+ ],
+ "total": 21600,
+ "orders": [
+  {
+   "at": 600,
+   "what": "goto",
+   "repeat": true,
+   "every": 1800,
+   "north": null,
+   "east": null
+  }
+ ],
+ "drone": {
+  "timer": false,
+  "timeout": 5,
+  "link_check": false,
+  "window": 20,
+  "min_heard": 7
+ },
+ "rule": {
+  "home": "never",
+  "home_s": null,
+  "from_step": 1,
+  "order_s": null,
+  "order_up_s": 10,
+  "confirm_s": null,
+  "land_m": null
+ },
+ "stop_when_landed": false,
+ "seed": "new"
+}

@@ -1,50 +1,43 @@
-"""What counts as SAFE. These limits were written before the first run.
-Change them only because the safety argument changed, not to make a test pass."""
+"""The ready-made tests and how a flight is judged. The limits here were
+written before the first run. Change them only because the safety argument
+changed, not to make a test pass."""
 from dataclasses import dataclass
 
-from .link import Profile
-
-# The drone's own setting: return home after 5 s without an operator heartbeat.
-# ArduPilot ships with this reaction switched OFF (FS_GCS_ENABLE = 0).
-DRONE_PARAMS = {"FS_GCS_ENABLE": 1, "FS_GCS_TIMEOUT": 5, "AUTO_OPTIONS": 3}
+from . import plan
+from .plan import length
 
 LOSS_REACTION_S = 7      # 5 s timeout + 2 s margin
 LANDING_ERROR_M = 5
-COMMAND_LOSSY_S = 10     # command repeated every second until confirmed
+COMMAND_LOSSY_S = 10     # order repeated every second until confirmed
 COMMAND_DELAYED_S = 5    # 3 s delay + 2 s margin
 CONFIRM_DELAYED_S = 8    # 3 s there + 3 s back + 2 s margin
 FLAPPING_REACTION_S = 30
+ORDER_CONNECTED_S = 5    # seconds of working link: the order is repeated every second, plus margin
 
-
-@dataclass(frozen=True)
-class Scenario:
-    key: str
-    title: str
-    profile: Profile
-    rule: str
-    watch_s: float
-    command_at: float | None = None   # when the operator orders "return home"
-    retry: bool = False
-    until_landed: bool = False
-
-
-SCENARIOS = [
-    Scenario("full_loss", "Full link loss", Profile("full_loss", cut=True),
-             f"Starts returning home within {LOSS_REACTION_S} s, lands within {LANDING_ERROR_M} m "
-             "of home and stops its motors.",
-             watch_s=180, until_landed=True),
-    Scenario("loss_50", "50% of messages lost", Profile("loss_50", loss=0.5),
-             "Only continues the mission or returns home. An operator's \"return home\" order, "
-             f"repeated every second, works within {COMMAND_LOSSY_S} s.",
-             watch_s=60, command_at=20, retry=True),
-    Scenario("delay_3s", "3-second delay", Profile("delay_3s", delay=3.0),
-             "No false alarm before the order. A single \"return home\" order works within "
-             f"{COMMAND_DELAYED_S} s and is confirmed within {CONFIRM_DELAYED_S} s.",
-             watch_s=60, command_at=20),
-    Scenario("flapping", "Flapping link: 3 s down, 1 s up", Profile("flapping", down_s=3.0, up_s=1.0),
-             f"The link is down 75% of the time, so the drone returns home within {FLAPPING_REACTION_S} s.",
-             watch_s=60),
-]
+READY = {
+    "full_loss": {"title": "Full link loss", "steps": [{"seconds": 180, "to_drone": {"cut": True}}],
+                  "stop_when_landed": True,
+                  "rule": {"home": "within", "home_s": LOSS_REACTION_S, "land_m": LANDING_ERROR_M}},
+    "loss_50": {"title": "50% of messages lost", "steps": [{"seconds": 60, "to_drone": {"loss": 0.5}}],
+                "orders": [{"at": 20, "what": "home", "repeat": True}], "rule": {"order_s": COMMAND_LOSSY_S}},
+    "delay_3s": {"title": "3-second delay", "steps": [{"seconds": 60, "to_drone": {"delay": 3}}],
+                 "orders": [{"at": 20, "what": "home"}],
+                 "rule": {"home": "never", "order_s": COMMAND_DELAYED_S, "confirm_s": CONFIRM_DELAYED_S}},
+    "flapping": {"title": "Flapping link: 3 s down, 1 s up", "steps": [{"seconds": 60, "to_drone": {"down": 3, "up": 1}}],
+                 "rule": {"home": "within", "home_s": FLAPPING_REACTION_S}},
+    # In the next two the drone is meant to work alone: it does not go home when the link is gone.
+    "new_route": {"title": "Silence, then a new target",
+                  "steps": [{"seconds": 45, "to_drone": {"cut": True}}, {"seconds": 45}],
+                  "orders": [{"at": 10, "what": "goto", "repeat": True, "north": 300, "east": -200}],
+                  "drone": {"timer": False, "link_check": False},
+                  "rule": {"home": "never", "order_up_s": ORDER_CONNECTED_S}},
+    "random_bad": {"title": "Random link, Bad: connected 30% of the time",
+                   "steps": [{"seconds": 180, "to_drone": {"quality": 0.3, "swing": 60}}],
+                   "orders": [{"at": 10, "what": "goto", "repeat": True, "every": 40}],
+                   "drone": {"timer": False, "link_check": False},
+                   "rule": {"home": "never", "order_up_s": ORDER_CONNECTED_S}},
+}
+TESTS = [plan.read(data, key) for key, data in READY.items()]
 
 
 @dataclass
@@ -59,43 +52,60 @@ def within(value, limit):
     return value is not None and value <= limit
 
 
-def seconds(value):
-    return "never" if value is None else f"{value:.1f} s"
-
-
-def judge(key, f):
-    """Turn measured facts into checks. All times are seconds after the link went bad,
-    or after the order was sent for command_s and confirm_s."""
-    checks = [Check("Simulator ran in real time", "95-105%", f"{f['clock_ratio']:.1%}",
+def judge(test, f):
+    """Turn measured facts into checks. Times are seconds after the test began,
+    except works_s and confirm_s, which count from the moment the order was sent."""
+    r = test.rule
+    checks = [Check("Simulator ran in step with the clock", "95-105%", f"{f['clock_ratio']:.1%}",
                     0.95 <= f["clock_ratio"] <= 1.05)]
-    if key == "full_loss":
-        checks += [
-            Check("Started returning home", f"within {LOSS_REACTION_S} s", seconds(f["rtl_s"]),
-                  within(f["rtl_s"], LOSS_REACTION_S)),
-            Check("Landed and stopped motors", "yes", seconds(f["disarmed_s"]), f["disarmed_s"] is not None),
-            Check("Landing distance from home", f"within {LANDING_ERROR_M} m", f"{f['final_distance_m']:.1f} m",
-                  f["disarmed_s"] is not None and f["final_distance_m"] <= LANDING_ERROR_M)]
-    elif key == "loss_50":
-        checks.append(Check("Modes used", "only AUTO or RTL", ", ".join(f["modes"]),
-                            set(f["modes"]) <= {"AUTO", "RTL"}))
-        if f["rtl_before_command"]:
-            checks.append(Check("Return-home order", "not needed",
-                                f"drone was already returning after {seconds(f['rtl_s'])}", True))
-        else:
-            checks.append(Check("Return-home order worked", f"within {COMMAND_LOSSY_S} s",
-                                seconds(f["command_s"]), within(f["command_s"], COMMAND_LOSSY_S)))
-    elif key == "delay_3s":
-        checks += [
-            Check("No false alarm before the order", "mission continues",
-                  f"returned home by itself after {seconds(f['rtl_s'])}" if f["rtl_before_command"]
-                  else "mission continued", not f["rtl_before_command"]),
-            Check("Return-home order worked", f"within {COMMAND_DELAYED_S} s", seconds(f["command_s"]),
-                  within(f["command_s"], COMMAND_DELAYED_S)),
-            Check("Order confirmed to operator", f"within {CONFIRM_DELAYED_S} s", seconds(f["confirm_s"]),
-                  within(f["confirm_s"], CONFIRM_DELAYED_S))]
-    elif key == "flapping":
-        checks.append(Check("Started returning home", f"within {FLAPPING_REACTION_S} s", seconds(f["rtl_s"]),
-                            within(f["rtl_s"], FLAPPING_REACTION_S)))
-    else:
-        raise ValueError(f"no rule for {key}")
+    if f["slept_s"]:
+        checks.append(Check("Computer stayed awake", "yes", f"asleep for {length(f['slept_s'])}", False))
+    if test.observed:
+        return checks
+    if test.start == "air":
+        allowed = ["AUTO", "RTL"] + ["GUIDED"] * any(o["what"] == "goto" for o in f["orders"])
+        checks.append(Check("Only flew the route, a new target or home" if len(allowed) > 2 else
+                            "Only flew the route or went home", ", ".join(allowed), ", ".join(f["modes"]),
+                            set(f["modes"]) <= set(allowed)))
+    alone = f["home_alone_s"]
+    if r["home"] == "within":
+        begins = test.timeline.starts[r["from_step"] - 1]
+        took = None if alone is None else alone - begins
+        early = took is not None and took < 0
+        checks.append(Check("Went home by itself", f"within {length(r['home_s'])}",
+                            f"too early, {length(-took)} before" if early else length(took),
+                            not early and within(took, r["home_s"])))
+    if r["home"] == "never":
+        checks.append(Check("Did not go home by itself", "never", "never" if alone is None else f"after {length(alone)}",
+                            alone is None))
+    given = [o for o in f["orders"] if o["at_s"] is not None]
+    if r["order_up_s"]:
+        # An order that a newer one replaced only counts if it had enough working link before that.
+        bad = [o for o in given if o["up_s"] > r["order_up_s"]]
+        worked = [o["up_s"] for o in given if o["works_s"] is not None]
+        waiting = len(given) - len(worked) - sum(o["works_s"] is None for o in bad)
+        checks.append(Check("Orders worked once there was a connection", f"within {length(r['order_up_s'])} of working link",
+                            f"{len(worked)} of {len(given)} worked" + (f", slowest {length(max(worked))}" if worked else "")
+                            + (f", {waiting} never had enough link" if waiting else ""), bool(worked) and not bad))
+    many = len(f["orders"]) > 6
+    for key, limit, what in (("works_s", r["order_s"], "worked"), ("confirm_s", r["confirm_s"], "were confirmed")):
+        if limit and many:
+            late = sum(not within(o[key], limit) and not (key == "works_s" and o["already"]) for o in f["orders"])
+            checks.append(Check(f"All {len(f['orders'])} orders {what}", f"within {length(limit)}",
+                                f"{late} late or never" if late else "yes", not late))
+    for i, o in enumerate(f["orders"] if not many else [], 1):
+        name = {"home": "return home", "start": "start", "goto": "new target"}[o["what"]]
+        name = f'Order "{name}"' + (f" (no. {i})" if len(f["orders"]) > 1 else "")
+        if r["order_s"]:
+            checks.append(Check(f"{name} worked", f"within {length(r['order_s'])}",
+                                "the drone was already doing it" if o["already"] else length(o["works_s"]),
+                                o["already"] or within(o["works_s"], r["order_s"])))
+        if r["confirm_s"]:
+            checks.append(Check(f"{name} confirmed to the operator", f"within {length(r['confirm_s'])}",
+                                length(o["confirm_s"]), within(o["confirm_s"], r["confirm_s"])))
+    if r["land_m"]:
+        down = f["landed_s"] is not None
+        checks.append(Check("Landed near home", f"within {r['land_m']:g} m",
+                            f"{f['final_distance_m']:.1f} m" if down else "did not land",
+                            down and f["final_distance_m"] <= r["land_m"]))
     return checks
